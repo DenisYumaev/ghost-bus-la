@@ -104,7 +104,8 @@ jobs:
     # Only main, only after this SHA's image passed its smoke test and was published. The role's
     # trust policy checks the same thing on AWS's side: the token's subject must be this
     # repository's main branch, so a fork or a pull request can't assume it. Skipped until the
-    # role exists and the repository variable names the instance.
+    # repository variable names the instance; set it last, after the role exists and the
+    # AWS_DEPLOY_ROLE_ARN secret is set, or the job fails at the credentials step.
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GHOSTBUS_INSTANCE_ID != ''
     runs-on: ubuntu-24.04
@@ -112,8 +113,9 @@ jobs:
     permissions:
       id-token: write # request the OIDC token; grants nothing in this repository
       contents: read
-    # One deploy at a time, in order; a queued deploy waits instead of cancelling the running
-    # one. The VM-side script holds its own lock too (a laptop deploy doesn't pass through here).
+    # One deploy runs and at most one waits; a running deploy is never cancelled. (GitHub keeps
+    # a single waiting run per group, so a newer merge replaces an older one still waiting.)
+    # The VM-side script holds its own lock too: a laptop deploy doesn't pass through here.
     concurrency:
       group: deploy-app
       cancel-in-progress: false
@@ -130,6 +132,8 @@ jobs:
           role-session-name: deploy-app-${{ github.run_id }}
           aws-region: us-west-2
           role-duration-seconds: 1800
+          # The repository is public and so is this log: keep the account ID out of it.
+          mask-aws-account-id: true
       # Prints the VM's output and exits non-zero on DEPLOY FAILED, which fails the run and
       # emails the owner. By then the VM has already rolled back to the previous SHA.
       - name: Deploy ${{ github.sha }}
@@ -137,4 +141,6 @@ jobs:
           GHOSTBUS_INSTANCE_ID: ${{ vars.GHOSTBUS_INSTANCE_ID }}
         run: uv run python scripts/deploy_app.py "${{ github.sha }}"
       - name: The public API answers
-        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --max-time 10 https://api.labusreliability.com/healthz
+        # Through DNS, Caddy and the certificate, which the VM-side gate can't see. A failure
+        # here means the deploy succeeded but the public URL doesn't answer (runbook).
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors --max-time 10 https://api.labusreliability.com/healthz

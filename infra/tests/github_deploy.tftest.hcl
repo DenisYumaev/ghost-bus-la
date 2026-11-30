@@ -155,12 +155,14 @@ run "the_role_can_only_run_a_command_on_the_vm" {
     error_message = "Plain allow statements only."
   }
 
-  # The deploy role gets its permissions from the one inline policy above. A managed policy
-  # attached to it would bypass these assertions; only the VM's role has one (SSM core).
+  # Nothing else may grant this role anything: one inline policy, no managed policies.
   assert {
-    condition = alltrue([
-      for f in fileset(path.module, "*.tf") : !strcontains(file("${path.module}/${f}"), "role       = aws_iam_role.github_deploy")
-    ])
-    error_message = "No managed policy attachments on the deploy role."
+    condition = (
+      aws_iam_role_policies_exclusive.github_deploy.policy_names == toset(["run-deploy-on-the-vm"])
+      && length(aws_iam_role_policy_attachments_exclusive.github_deploy.policy_arns) == 0
+      && aws_iam_role_policies_exclusive.github_deploy.role_name == "ghost-bus-la-github-deploy"
+      && aws_iam_role_policy_attachments_exclusive.github_deploy.role_name == "ghost-bus-la-github-deploy"
+    )
+    error_message = "The deploy role's permissions are exactly the one inline policy; Terraform must own both lists exclusively."
   }
 }

@@ -81,11 +81,12 @@ Never `cat .env`: it holds the database passwords. The `migrate` step's output i
 
 **Publishing data (M2).** `make publish-vm` needs `session-manager-plugin` and a deployed `compose.app.yml` that binds Postgres to `127.0.0.1:5432` on the VM (`make deploy-app` first).
 
-**Deploys from GitHub (ADR-030).** The job's log shows the same output as the laptop. Three failures are specific to it:
+**Deploys from GitHub (ADR-030).** The job's log shows the same output as the laptop. Four failures are specific to it:
 
 - `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the token's subject didn't match the role's trust policy. Nothing ran on the VM. The run must be on `main` in this repository; check the role with `terraform plan` (no drift expected) before changing anything.
-- `RESULT: another deploy is running (pid N)`: a deploy was already in progress on the VM (for example from the laptop). Wait for it, then re-run the job. If no deploy is running and the message persists, the lock's pid was reused by another process after a reboot: on the VM, `rm -rf /opt/ghost-bus-la/app/deploy.lock`.
-- The job was skipped: the repository variable `GHOSTBUS_INSTANCE_ID` is unset.
+- `RESULT: another deploy is running (pid N)`: a deploy was already in progress on the VM (for example from the laptop). Wait for it, then re-run the job. The lock is `/run/ghost-bus-la-app-deploy.lock` and a reboot clears it. If no deploy is running and the message persists, a deploy was killed and its pid has been reused: on the VM, check `cat /run/ghost-bus-la-app-deploy.lock/pid` against `ps`, then `rm -rf` the lock.
+- The job was skipped: the repository variable `GHOSTBUS_INSTANCE_ID` is unset. If instead the credentials step fails with a missing `role-to-assume`, the secret `AWS_DEPLOY_ROLE_ARN` is unset or mistyped.
+- `Deploy` passed but `The public API answers` failed: the new build is running and wasn't rolled back, but `https://api.labusreliability.com/healthz` didn't answer from outside. Check DNS for `api.labusreliability.com` (it must be the Elastic IP) and `docker compose logs caddy` for certificate errors.
 
 To redeploy by hand, `make deploy-app SHA=<sha>` still works, or run the workflow from the Actions tab on `main` (it rebuilds and redeploys that commit).
 

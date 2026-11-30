@@ -70,6 +70,18 @@ resource "aws_iam_role_policy" "github_deploy" {
   })
 }
 
+# The inline policy above is the role's only permission, and Terraform enforces it: a policy
+# added to this role by hand or by another resource shows up in the next plan as a removal.
+resource "aws_iam_role_policies_exclusive" "github_deploy" {
+  role_name    = aws_iam_role.github_deploy.name
+  policy_names = [aws_iam_role_policy.github_deploy.name]
+}
+
+resource "aws_iam_role_policy_attachments_exclusive" "github_deploy" {
+  role_name   = aws_iam_role.github_deploy.name
+  policy_arns = []
+}
+
 output "github_deploy_role_arn" {
   description = "Set as the repository secret AWS_DEPLOY_ROLE_ARN (it contains the account ID)."
   value       = aws_iam_role.github_deploy.arn

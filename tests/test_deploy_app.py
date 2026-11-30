@@ -53,6 +53,15 @@ def test_commands_carry_the_files_and_no_secret() -> None:
     assert "--with-decryption" in remote
 
 
+def test_each_deploy_runs_from_its_own_script_file() -> None:
+    """Bash reads a script as it runs. One shared path would let a second deploy rewrite the
+    script under a first that is about to roll back; the lock is inside the script, too late."""
+    commands = build_commands(SHA, REPO)
+    assert "script=$(mktemp /tmp/ghost-bus-la-deploy-app.XXXXXX)" in commands
+    assert not [c for c in commands if "> /tmp/" in c]  # nothing writes a fixed path
+    assert commands[-1] == "exit $status"  # the deploy's own exit code reaches SSM
+
+
 def test_a_missing_image_aborts_before_touching_the_vm(ssm: tuple[Any, Stubber]) -> None:
     client, _ = ssm  # no stubbed responses: any SSM call would fail the test
     with pytest.raises(RuntimeError, match="not published"):

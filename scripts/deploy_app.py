@@ -30,7 +30,6 @@ from deploy_ingest import _SHA, image_exists, run_on_vm, terraform_output
 API_REPO = "denisyumaev/ghost-bus-la-api"
 API_DOMAIN = "api.labusreliability.com"
 SITE_DOMAIN = "labusreliability.com"
-REMOTE_SCRIPT_PATH = "/tmp/ghost-bus-la-deploy-app.sh"  # noqa: S108 - on the VM, written by root
 _INSTANCE_ID = re.compile(r"i-[0-9a-f]{8,17}")
 
 
@@ -54,8 +53,13 @@ def build_commands(sha: str, repo_root: Path) -> list[str]:
     return [
         f"export SHA={sha} API_DOMAIN={API_DOMAIN} SITE_DOMAIN={SITE_DOMAIN}"
         f" COMPOSE_B64={compose} CADDY_B64={caddy}",
-        f"echo {remote} | base64 -d > {REMOTE_SCRIPT_PATH}",
-        f"bash {REMOTE_SCRIPT_PATH}",
+        # A fresh file per deploy. Bash reads a script as it runs, so rewriting one shared path
+        # would change the script under a deploy that is still running (and about to roll back).
+        "script=$(mktemp /tmp/ghost-bus-la-deploy-app.XXXXXX)",
+        f'echo {remote} | base64 -d > "$script"',
+        'status=0; bash "$script" || status=$?',
+        'rm -f "$script"',
+        "exit $status",
     ]
 
 

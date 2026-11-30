@@ -28,11 +28,12 @@ def workflow() -> dict[str, Any]:
 def test_deploy_runs_only_after_the_image_is_published_from_main() -> None:
     deploy = workflow()["jobs"]["deploy"]
     assert deploy["needs"] == "build"  # the smoke-tested image for this SHA exists first
-    condition = deploy["if"]
-    assert "github.ref == 'refs/heads/main'" in condition
-    assert "github.event_name != 'pull_request'" in condition
-    # Until the owner has applied the role and set the variable, the job skips: main stays green.
-    assert "vars.GHOSTBUS_INSTANCE_ID != ''" in condition
+    # The whole expression: every clause joined with &&. The last one keeps main green until
+    # the owner has applied the role and set the variable.
+    assert deploy["if"] == (
+        "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+        " && vars.GHOSTBUS_INSTANCE_ID != ''"
+    )
 
 
 def test_deploy_has_only_the_token_permissions_it_needs() -> None:
@@ -70,6 +71,23 @@ def test_every_action_is_pinned_to_a_commit() -> None:
         for step in job["steps"]:
             if "uses" in step:
                 assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+
+
+def test_no_other_workflow_can_reach_the_deploy_role() -> None:
+    """The role trusts any job whose token says "this repository, main". A `pull_request_target`
+    job runs with that subject while handling a fork's pull request, so none may exist, and
+    only the deploy job may ask for an OIDC token at all."""
+    for path in sorted((REPO / ".github/workflows").glob("*.y*ml")):
+        text = path.read_text()
+        assert "pull_request_target" not in text, path.name
+        expected = 1 if path == WORKFLOW else 0
+        assert len(re.findall(r"^\s*id-token:\s*write", text, flags=re.M)) == expected, path.name
+
+
+def test_the_account_id_is_masked_in_the_public_log() -> None:
+    steps = workflow()["jobs"]["deploy"]["steps"]
+    aws = next(s for s in steps if s.get("uses", "").startswith("aws-actions/"))
+    assert aws["with"]["mask-aws-account-id"] is True
 
 
 def test_a_change_to_any_deploy_input_builds_and_so_deploys() -> None:

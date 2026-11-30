@@ -26,19 +26,25 @@ mkdir -p "$DIR"
 
 # One deploy at a time: a second one (two merges in a row, or the laptop during a CI deploy)
 # would interleave `compose up` calls and could roll back onto a half-written .env. mkdir is
-# atomic. A lock whose process is gone (a reboot mid-deploy) is taken over, so it can't block
-# deploys forever. Taken before any file is written.
-LOCK="$DIR/deploy.lock"
+# atomic. The lock is on /run (tmpfs), so a reboot mid-deploy clears it; a lock whose process
+# died without a reboot is taken over. Taken before anything under $DIR is written.
+LOCK=${DEPLOY_LOCK:-/run/ghost-bus-la-app-deploy.lock} # overridable only for the script's own test
 if ! mkdir "$LOCK" 2>/dev/null; then
   holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -z "$holder" ]; then
+    sleep 1 # the other deploy may be between its mkdir and writing its pid
+    holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+  fi
   if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
     echo "RESULT: another deploy is running (pid $holder); $SHA not started"
     exit 1
   fi
   echo "taking over a stale deploy lock (pid ${holder:-unknown} is gone)"
+  mkdir -p "$LOCK"
 fi
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+# Release only our own lock: if another deploy took it over, it isn't ours to remove.
+trap '[ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT
 
 echo "$COMPOSE_B64" | base64 -d > "$DIR/compose.app.yml"
 echo "$CADDY_B64" | base64 -d > "$DIR/Caddyfile"
