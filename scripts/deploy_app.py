@@ -9,12 +9,17 @@ SSM Run Command, and print the VM's output. The remote script reads the database
 from SSM itself, so no secret is in the command (SSM keeps command history). Run
 scripts/init_secrets.py once before the first deploy.
 
-Credentials: the configured AWS profile (hard rule 9). The instance ID comes from
-`terraform output`; the domains are public names.
+Credentials: the configured AWS profile on the laptop; in GitHub Actions, the short-lived
+credentials of the OIDC deploy role (ADR-030). Either way no access key exists (hard rule 9).
+The instance ID comes from `terraform output` on the laptop and from GHOSTBUS_INSTANCE_ID in
+CI, which has no Terraform state; the domains are public names.
 """
 
 import base64
+import os
+import re
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +31,15 @@ API_REPO = "denisyumaev/ghost-bus-la-api"
 API_DOMAIN = "api.labusreliability.com"
 SITE_DOMAIN = "labusreliability.com"
 REMOTE_SCRIPT_PATH = "/tmp/ghost-bus-la-deploy-app.sh"  # noqa: S108 - on the VM, written by root
+_INSTANCE_ID = re.compile(r"i-[0-9a-f]{8,17}")
+
+
+def resolve_instance_id(env: Mapping[str, str], from_terraform: Callable[[], str]) -> str:
+    """GHOSTBUS_INSTANCE_ID if set (CI), else Terraform's output (the laptop)."""
+    instance_id = env.get("GHOSTBUS_INSTANCE_ID") or from_terraform()
+    if not _INSTANCE_ID.fullmatch(instance_id):
+        raise ValueError(f"not an EC2 instance ID: {instance_id!r}")
+    return instance_id
 
 
 def _b64(repo_root: Path, path: str) -> str:
@@ -63,7 +77,9 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     repo_root = Path(__file__).resolve().parents[1]
-    instance_id = terraform_output(repo_root, "instance_id")
+    instance_id = resolve_instance_id(
+        os.environ, lambda: terraform_output(repo_root, "instance_id")
+    )
     ssm = boto3.client("ssm", region_name="us-west-2")
     with httpx.Client(timeout=30) as http:
         ok, output = deploy(argv[0], instance_id, repo_root, ssm, http)

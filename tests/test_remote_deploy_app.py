@@ -113,3 +113,38 @@ def test_an_empty_secret_stops_the_deploy(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "make init-secrets" in result.stdout
     assert not calls(tmp_path, "pull")
+
+
+def test_a_second_deploy_refuses_to_start_while_one_is_running(tmp_path: Path) -> None:
+    """Two merges in a row, or a laptop deploy during a CI deploy, must not interleave
+    `compose up` calls. The lock names a live process (this test's own)."""
+    lock = tmp_path / "app/deploy.lock"
+    lock.mkdir(parents=True)
+    (lock / "pid").write_text(f"{os.getpid()}\n")
+    result = run(tmp_path, previous=OLD)
+    assert result.returncode == 1
+    assert "another deploy is running" in result.stdout
+    assert not (tmp_path / "calls").exists()  # docker was never called
+    assert (tmp_path / "app/api.tag").read_text().strip() == OLD
+    assert lock.is_dir()  # the running deploy's lock is left alone
+
+
+def test_a_lock_left_by_a_dead_deploy_is_taken_over_and_released(tmp_path: Path) -> None:
+    """A reboot mid-deploy leaves the lock behind; it must not block deploys forever."""
+    dead = subprocess.Popen(["true"])  # noqa: S607 - a pid that has exited
+    dead.wait()
+    lock = tmp_path / "app/deploy.lock"
+    lock.mkdir(parents=True)
+    (lock / "pid").write_text(f"{dead.pid}\n")
+    result = run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "stale deploy lock" in result.stdout
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize("env", [{}, {"FAIL_ON": "up"}])
+def test_the_lock_is_released_whether_the_deploy_passes_or_fails(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    run(tmp_path, **env)
+    assert not (tmp_path / "app/deploy.lock").exists()

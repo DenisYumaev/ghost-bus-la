@@ -61,7 +61,7 @@ cat ingest.tag   # the SHA currently deployed
 
 ## app-deploy-failed
 
-**Alert:** `make deploy-app` prints `DEPLOY FAILED` (no automated alert yet; deploys run from the laptop).
+**Alert:** the `api image` workflow's `deploy` job fails on `main` (GitHub emails the owner), or `make deploy-app` prints `DEPLOY FAILED`.
 
 **What it means.** The new API either didn't become healthy or couldn't reach the database within 120 s, or a step before it (pulling images, `migrate`) failed. The script then redeployed the previous SHA from `/opt/ghost-bus-la/app/api.tag`. Ingest is a separate Compose project and isn't affected.
 
@@ -80,6 +80,14 @@ Never `cat .env`: it holds the database passwords. The `migrate` step's output i
 **How to fix.** A migration error: fix the migration (expand-only) and deploy a new SHA. Missing passwords (`ParameterNotFound`): run `make init-secrets` from the laptop. API crash at start: read its log; the rollback keeps the old SHA serving meanwhile.
 
 **Publishing data (M2).** `make publish-vm` needs `session-manager-plugin` and a deployed `compose.app.yml` that binds Postgres to `127.0.0.1:5432` on the VM (`make deploy-app` first).
+
+**Deploys from GitHub (ADR-030).** The job's log shows the same output as the laptop. Three failures are specific to it:
+
+- `Not authorized to perform sts:AssumeRoleWithWebIdentity`: the token's subject didn't match the role's trust policy. Nothing ran on the VM. The run must be on `main` in this repository; check the role with `terraform plan` (no drift expected) before changing anything.
+- `RESULT: another deploy is running (pid N)`: a deploy was already in progress on the VM (for example from the laptop). Wait for it, then re-run the job. If no deploy is running and the message persists, the lock's pid was reused by another process after a reboot: on the VM, `rm -rf /opt/ghost-bus-la/app/deploy.lock`.
+- The job was skipped: the repository variable `GHOSTBUS_INSTANCE_ID` is unset.
+
+To redeploy by hand, `make deploy-app SHA=<sha>` still works, or run the workflow from the Actions tab on `main` (it rebuilds and redeploys that commit).
 
 **How to verify.** `make deploy-app SHA=<sha>` prints `DEPLOY SUCCEEDED`, and `curl -s https://api.labusreliability.com/healthz` answers 200.
 

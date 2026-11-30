@@ -23,6 +23,23 @@ HEALTH_WAIT_S=${HEALTH_WAIT_S:-120}
 POLL_S=${POLL_S:-5}
 
 mkdir -p "$DIR"
+
+# One deploy at a time: a second one (two merges in a row, or the laptop during a CI deploy)
+# would interleave `compose up` calls and could roll back onto a half-written .env. mkdir is
+# atomic. A lock whose process is gone (a reboot mid-deploy) is taken over, so it can't block
+# deploys forever. Taken before any file is written.
+LOCK="$DIR/deploy.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    echo "RESULT: another deploy is running (pid $holder); $SHA not started"
+    exit 1
+  fi
+  echo "taking over a stale deploy lock (pid ${holder:-unknown} is gone)"
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+
 echo "$COMPOSE_B64" | base64 -d > "$DIR/compose.app.yml"
 echo "$CADDY_B64" | base64 -d > "$DIR/Caddyfile"
 CADDYFILE_SHA=$(sha256sum "$DIR/Caddyfile" | cut -c1-16) # a change recreates caddy

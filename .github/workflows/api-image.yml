@@ -4,6 +4,11 @@ name: api image
 # Pull requests build only, which proves the Dockerfile works. Pushes to main also publish it
 # to GitHub Container Registry: ghcr.io/denisyumaev/ghost-bus-la-api:<git sha> and :main.
 # The VM pulls by SHA, so a deploy always names the exact build (infra spec, section 6).
+#
+# A push to main then deploys that SHA to the VM (ADR-030): the deploy job trades GitHub's OIDC
+# token for short-lived credentials of a role that can only run a command on the one instance,
+# and runs the same scripts/deploy_app.py as `make deploy-app`. The VM-side script gates on
+# health and rolls back by itself. Ingest is a separate deploy and is never touched here.
 
 on:
   pull_request:
@@ -13,6 +18,13 @@ on:
       - uv.lock
       - .dockerignore
       - .github/workflows/api-image.yml
+      # What a deploy sends to the VM. A change here must build an image for its own SHA,
+      # because the deploy pulls by SHA (the build is cached, so this costs about a minute).
+      - deploy/compose.app.yml
+      - deploy/Caddyfile
+      - deploy/remote-deploy-app.sh
+      - scripts/deploy_app.py
+      - scripts/deploy_ingest.py
   push:
     branches: [main]
     paths:
@@ -21,14 +33,23 @@ on:
       - uv.lock
       - .dockerignore
       - .github/workflows/api-image.yml
+      # What a deploy sends to the VM. A change here must build an image for its own SHA,
+      # because the deploy pulls by SHA (the build is cached, so this costs about a minute).
+      - deploy/compose.app.yml
+      - deploy/Caddyfile
+      - deploy/remote-deploy-app.sh
+      - scripts/deploy_app.py
+      - scripts/deploy_ingest.py
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels the build it replaces. Runs on main are never cancelled:
+# cancelling one would stop watching a deploy that keeps running on the VM.
 concurrency:
   group: api-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/denisyumaev/ghost-bus-la-api
@@ -78,3 +99,42 @@ jobs:
             org.opencontainers.image.description=LA Bus Reliability API. Not affiliated with LA Metro.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    # Only main, only after this SHA's image passed its smoke test and was published. The role's
+    # trust policy checks the same thing on AWS's side: the token's subject must be this
+    # repository's main branch, so a fork or a pull request can't assume it. Skipped until the
+    # role exists and the repository variable names the instance.
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GHOSTBUS_INSTANCE_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      id-token: write # request the OIDC token; grants nothing in this repository
+      contents: read
+    # One deploy at a time, in order; a queued deploy waits instead of cancelling the running
+    # one. The VM-side script holds its own lock too (a laptop deploy doesn't pass through here).
+    concurrency:
+      group: deploy-app
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --all-packages --locked
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: deploy-app-${{ github.run_id }}
+          aws-region: us-west-2
+          role-duration-seconds: 1800
+      # Prints the VM's output and exits non-zero on DEPLOY FAILED, which fails the run and
+      # emails the owner. By then the VM has already rolled back to the previous SHA.
+      - name: Deploy ${{ github.sha }}
+        env:
+          GHOSTBUS_INSTANCE_ID: ${{ vars.GHOSTBUS_INSTANCE_ID }}
+        run: uv run python scripts/deploy_app.py "${{ github.sha }}"
+      - name: The public API answers
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 --max-time 10 https://api.labusreliability.com/healthz

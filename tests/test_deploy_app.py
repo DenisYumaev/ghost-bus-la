@@ -10,7 +10,7 @@ import boto3
 import httpx
 import pytest
 from botocore.stub import ANY, Stubber
-from deploy_app import API_REPO, build_commands, deploy
+from deploy_app import API_REPO, build_commands, deploy, resolve_instance_id
 from init_secrets import NAMES, PREFIX, ensure
 
 SHA = "dd166b2524d2dde37e662e7e024a2bfe29f88474"
@@ -79,6 +79,26 @@ def test_successful_deploy_returns_the_vm_output(ssm: tuple[Any, Stubber]) -> No
     ok, output = deploy(SHA, "i-0123", REPO, client, ghcr(200), poll_s=0)
     assert ok
     assert "RESULT: deployed" in output
+
+
+def test_ci_names_the_instance_in_the_environment_and_never_calls_terraform() -> None:
+    def no_terraform() -> str:
+        raise AssertionError("CI has no Terraform state; the environment must win")
+
+    env = {"GHOSTBUS_INSTANCE_ID": "i-047b5f055d9425e38"}
+    assert resolve_instance_id(env, no_terraform) == "i-047b5f055d9425e38"
+
+
+def test_the_laptop_falls_back_to_terraform_output() -> None:
+    assert resolve_instance_id({}, lambda: "i-0123456789abcdef0") == "i-0123456789abcdef0"
+    # An unset repository variable reaches the job as an empty string, not a missing key.
+    assert resolve_instance_id({"GHOSTBUS_INSTANCE_ID": ""}, lambda: "i-0abc1234") == "i-0abc1234"
+
+
+@pytest.mark.parametrize("bad", ["i-047b; rm -rf /", "047b5f055d9425e38", "i-XYZ", "i-047b5f05\n"])
+def test_a_malformed_instance_id_is_refused(bad: str) -> None:
+    with pytest.raises(ValueError, match="instance ID"):
+        resolve_instance_id({"GHOSTBUS_INSTANCE_ID": bad}, lambda: "i-0123456789abcdef0")
 
 
 def test_init_secrets_creates_only_missing_parameters(ssm: tuple[Any, Stubber]) -> None:
