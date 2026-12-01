@@ -19,6 +19,7 @@ OLD = "b" * 40
 # what the API's readiness check prints; every call is appended to $CALLS.
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "$*" >> "$CALLS"
+[ -d "$DEPLOY_LOCK" ] || echo "UNLOCKED $*" >> "$CALLS"
 sub=""
 for a in "$@"; do case "$a" in pull|up|run|exec|ps|logs|inspect) sub=$a; break ;; esac; done
 [ -n "${FAIL_ON:-}" ] && [ "$sub" = "$FAIL_ON" ] && exit 1
@@ -55,7 +56,8 @@ def run(
         (app / "api.tag").write_text(previous + "\n")
     full_env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(tmp_path / "calls"),
-        "APP_DIR": str(app), "HEALTH_WAIT_S": "2", "POLL_S": "1", "SHA": NEW,
+        "APP_DIR": str(app), "DEPLOY_LOCK": str(tmp_path / "deploy.lock"),
+        "HEALTH_WAIT_S": "2", "POLL_S": "1", "SHA": NEW,
         "API_DOMAIN": "api.example.test", "SITE_DOMAIN": "example.test",
         "COMPOSE_B64": base64.b64encode(b"services: {}\n").decode(),
         "CADDY_B64": base64.b64encode(b"example.test {}\n").decode(), **env,
@@ -113,3 +115,52 @@ def test_an_empty_secret_stops_the_deploy(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "make init-secrets" in result.stdout
     assert not calls(tmp_path, "pull")
+
+
+def test_a_second_deploy_refuses_to_start_while_one_is_running(tmp_path: Path) -> None:
+    """Two merges in a row, or a laptop deploy during a CI deploy, must not interleave
+    `compose up` calls. The lock names a live process (this test's own)."""
+    lock = tmp_path / "deploy.lock"
+    lock.mkdir()
+    (lock / "pid").write_text(f"{os.getpid()}\n")
+    result = run(tmp_path, previous=OLD)
+    assert result.returncode == 1
+    assert "another deploy is running" in result.stdout
+    assert not (tmp_path / "calls").exists()  # docker was never called
+    # Nothing of the running deploy's was overwritten.
+    assert sorted(f.name for f in (tmp_path / "app").iterdir()) == ["api.tag"]
+    assert (tmp_path / "app/api.tag").read_text().strip() == OLD
+    assert (lock / "pid").read_text().strip() == str(os.getpid())  # its lock is left alone
+
+
+def test_a_lock_left_by_a_dead_deploy_is_taken_over_and_released(tmp_path: Path) -> None:
+    """A deploy killed without a reboot leaves the lock behind; it must not block the next."""
+    dead = subprocess.Popen(["true"])  # noqa: S607 - a pid that has exited
+    dead.wait()
+    lock = tmp_path / "deploy.lock"
+    lock.mkdir()
+    (lock / "pid").write_text(f"{dead.pid}\n")
+    result = run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "stale deploy lock" in result.stdout
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize(
+    ("env", "code"), [({}, 0), ({"FAIL_ON": "up"}, 1), ({"READYZ": "Database unavailable"}, 1)]
+)
+def test_the_lock_is_held_for_every_docker_call_and_released_at_the_end(
+    tmp_path: Path, env: dict[str, str], code: int
+) -> None:
+    result = run(tmp_path, previous=OLD, **env)
+    assert result.returncode == code, result.stdout + result.stderr
+    recorded = (tmp_path / "calls").read_text().splitlines()
+    assert recorded  # docker ran
+    assert not [c for c in recorded if c.startswith("UNLOCKED")]  # rollback included
+    assert not (tmp_path / "deploy.lock").exists()
+
+
+def test_the_lock_lives_on_tmpfs_so_a_reboot_clears_it() -> None:
+    """A lock on the persistent disk would outlive a reboot, and its pid would then usually
+    belong to an unrelated process, blocking every deploy. /run is cleared at boot."""
+    assert "LOCK=${DEPLOY_LOCK:-/run/ghost-bus-la-app-deploy.lock}" in SCRIPT.read_text()

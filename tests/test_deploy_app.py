@@ -10,7 +10,7 @@ import boto3
 import httpx
 import pytest
 from botocore.stub import ANY, Stubber
-from deploy_app import API_REPO, build_commands, deploy
+from deploy_app import API_REPO, build_commands, deploy, resolve_instance_id
 from init_secrets import NAMES, PREFIX, ensure
 
 SHA = "dd166b2524d2dde37e662e7e024a2bfe29f88474"
@@ -53,6 +53,15 @@ def test_commands_carry_the_files_and_no_secret() -> None:
     assert "--with-decryption" in remote
 
 
+def test_each_deploy_runs_from_its_own_script_file() -> None:
+    """Bash reads a script as it runs. One shared path would let a second deploy rewrite the
+    script under a first that is about to roll back; the lock is inside the script, too late."""
+    commands = build_commands(SHA, REPO)
+    assert "script=$(mktemp /tmp/ghost-bus-la-deploy-app.XXXXXX)" in commands
+    assert not [c for c in commands if "> /tmp/" in c]  # nothing writes a fixed path
+    assert commands[-1] == "exit $status"  # the deploy's own exit code reaches SSM
+
+
 def test_a_missing_image_aborts_before_touching_the_vm(ssm: tuple[Any, Stubber]) -> None:
     client, _ = ssm  # no stubbed responses: any SSM call would fail the test
     with pytest.raises(RuntimeError, match="not published"):
@@ -79,6 +88,26 @@ def test_successful_deploy_returns_the_vm_output(ssm: tuple[Any, Stubber]) -> No
     ok, output = deploy(SHA, "i-0123", REPO, client, ghcr(200), poll_s=0)
     assert ok
     assert "RESULT: deployed" in output
+
+
+def test_ci_names_the_instance_in_the_environment_and_never_calls_terraform() -> None:
+    def no_terraform() -> str:
+        raise AssertionError("CI has no Terraform state; the environment must win")
+
+    env = {"GHOSTBUS_INSTANCE_ID": "i-047b5f055d9425e38"}
+    assert resolve_instance_id(env, no_terraform) == "i-047b5f055d9425e38"
+
+
+def test_the_laptop_falls_back_to_terraform_output() -> None:
+    assert resolve_instance_id({}, lambda: "i-0123456789abcdef0") == "i-0123456789abcdef0"
+    # An unset repository variable reaches the job as an empty string, not a missing key.
+    assert resolve_instance_id({"GHOSTBUS_INSTANCE_ID": ""}, lambda: "i-0abc1234") == "i-0abc1234"
+
+
+@pytest.mark.parametrize("bad", ["i-047b; rm -rf /", "047b5f055d9425e38", "i-XYZ", "i-047b5f05\n"])
+def test_a_malformed_instance_id_is_refused(bad: str) -> None:
+    with pytest.raises(ValueError, match="instance ID"):
+        resolve_instance_id({"GHOSTBUS_INSTANCE_ID": bad}, lambda: "i-0123456789abcdef0")
 
 
 def test_init_secrets_creates_only_missing_parameters(ssm: tuple[Any, Stubber]) -> None:
