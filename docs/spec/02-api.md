@@ -166,7 +166,7 @@ Passwordless email links with server-side sessions (ADR-009, ADR-010).
 
 - Magic-link requests: 3 per email per hour, 10 per IP per hour. Excess requests still return 202 but send nothing.
 - State-changing requests must carry `Content-Type: application/json` and an `Origin` header matching the allowlist; otherwise 403. With `SameSite=Lax` this covers CSRF for this app.
-- Tokens and session IDs are compared with constant-time functions and never logged.
+- Tokens and session IDs are never logged, and never compared directly: the API hashes what the client presents and looks the row up by that hash (as built, migration 0003). No secret-dependent comparison exists, so the constant-time comparison this line first required has nothing to protect.
 
 ### 5.4 Unsubscribe
 
@@ -285,9 +285,13 @@ create index on app.ghost_flag (service_date, line);
 
 Notes for the build:
 
+- **As built, migration 0003 (2026-11-30):** `users`, `magic_link` and `session`. Differences from the DDL above: `pgcrypto` isn't installed (`gen_random_uuid()` has been built into PostgreSQL since 13); `token_hash` and `id_hash` must be exactly 32 bytes; an expiry must be after its creation, and `consumed_at` and `last_seen_at` can't precede `created_at`; emails carry a typo-guard check (one `@`, a dot after it, no whitespace, at most 254 characters); the table-level checks are named; `magic_link` has a second index, `(request_ip, created_at)`, for the per-address limit. The `api` role gets row access to these three tables only; `pipeline` gets nothing in `app`. The remaining tables arrive with the code that uses them.
+- Tokens and session IDs (`security/tokens.py`): 32 random bytes as 43 characters of unpadded URL-safe base64; only the SHA-256 of the bytes is stored; a presented token is accepted in its one canonical spelling and looked up by hash.
 - Account deletion is a hard delete; `on delete cascade` removes commutes, sessions, and outbox rows. Keep only anonymous aggregate counts.
 - `dedupe_key` is `<commute_id>:<cancellation_event_id>:<alert_type>`. The unique constraint is what guarantees one alert per commute per event.
-- Purge consumed or expired `magic_link` rows daily; purge expired sessions daily.
+- Purge consumed or expired `magic_link` rows daily, but only rows older than one hour: links expire after 15 minutes, and the hourly request limits count these rows, so purging younger ones would reset a limit early. Purge expired sessions daily.
+- Account deletion also deletes the email's `magic_link` rows in the same transaction (they're keyed by email, so the cascade doesn't reach them).
+- Queries that compare `email` use untyped binds or a `CITEXT`-typed column: a bind typed as a plain string is sent as `varchar` and compares case-sensitively.
 
 ## 7. Postgres: `serving` and `ops` schemas
 
