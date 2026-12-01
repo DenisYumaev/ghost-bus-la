@@ -24,14 +24,24 @@ def test_issued_secrets_do_not_repeat() -> None:
     assert len({issue().secret for _ in range(1000)}) == 1000
 
 
-def test_the_secret_stays_out_of_reprs_and_tracebacks() -> None:
+def test_the_secret_stays_out_of_repr_and_str() -> None:
     issued = issue()
     assert issued.secret not in repr(issued)
     assert issued.secret not in str(issued)
     assert issued.secret not in f"{issued!r} {issued}"
 
 
-@given(st.text(max_size=200))
+URL_SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+# Arbitrary text almost never has a token's shape, so half the examples are given it: those
+# reach the decoder and the canonical-form check (about a quarter of them are accepted).
+candidates = st.one_of(
+    st.text(max_size=200),
+    st.text(alphabet=URL_SAFE, min_size=43, max_size=43),
+    st.text(alphabet=URL_SAFE + "=+/ \n", min_size=40, max_size=46),
+)
+
+
+@given(candidates)
 def test_any_text_either_hashes_to_32_bytes_or_is_refused(candidate: str) -> None:
     """Whatever a client sends as a token: a 32-byte hash to look up, or MalformedToken.
     Never another exception (a 500), and never a hash of something that isn't 32 bytes."""
@@ -72,11 +82,10 @@ def test_malformed_tokens_are_refused(bad: str) -> None:
 
 def test_one_secret_has_one_spelling() -> None:
     """Two strings must never hash to the same row: the last base64 character of a 32-byte
-    value has 4 unused bits, and a lenient decoder would accept 16 spellings of each token."""
+    value has 2 unused bits, and a lenient decoder would accept 4 spellings of each token."""
     issued = issue()
-    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     accepted = []
-    for last in alphabet:
+    for last in URL_SAFE:
         try:
             if hash_token(issued.secret[:-1] + last) == issued.hash:
                 accepted.append(last)

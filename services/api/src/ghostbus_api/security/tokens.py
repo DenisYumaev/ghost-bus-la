@@ -50,9 +50,9 @@ def issue() -> Issued:
 def hash_token(candidate: str) -> bytes:
     """The hash to look up for a secret a client presented, or MalformedToken.
 
-    Only the one canonical spelling is accepted. A 32-byte value leaves 4 unused bits in its
-    last base64 character, and Python's decoder ignores them, so without the re-encoding check
-    16 different strings would all open the same session.
+    Only the one canonical spelling is accepted. 43 characters carry 258 bits and the secret
+    is 256, so the last character has 2 unused bits. Python's decoder ignores them, so without
+    the re-encoding check 4 different strings would all open the same session.
     """
     if not _SHAPE.fullmatch(candidate):  # fullmatch: a trailing newline doesn't slip through
         raise MalformedToken("not a token")

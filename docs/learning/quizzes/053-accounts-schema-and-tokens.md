@@ -36,7 +36,7 @@ if _encode(raw) != candidate:
 <details>
 <summary>Model answer</summary>
 
-It decodes the presented token and refuses it unless encoding the bytes again gives back the same text. 43 base64 characters carry 258 bits but the token is 256, so the last character has 4 bits the decoder ignores: 16 strings decode to the same bytes. The check leaves exactly one accepted spelling per token. `test_one_secret_has_one_spelling` tries all 64 last characters.
+It decodes the presented token and refuses it unless encoding the bytes again gives back the same text. 43 base64 characters carry 258 bits but the token is 256, so the last character has 2 bits the decoder ignores: 4 strings decode to the same bytes. The check leaves exactly one accepted spelling per token. `test_one_secret_has_one_spelling` tries all 64 last characters.
 
 </details>
 

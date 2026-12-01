@@ -6,15 +6,23 @@ The commute, event and outbox tables arrive with the code that uses them.
 
 Beyond the spec's DDL, each table carries the checks that make a wrong row impossible rather
 than merely untested:
-- token_hash and id_hash are exactly 32 bytes (a SHA-256 digest). A raw token of any other
-  length can't be stored by mistake.
+- token_hash and id_hash are exactly 32 bytes (the size of a SHA-256 digest). That refuses the
+  token's 43-character text and any truncated value. It can't tell a digest from the 32 raw
+  secret bytes; the token tests cover that.
 - an expiry is after its creation; a link isn't consumed, nor a session seen, before it existed.
+  Code that writes these must take both timestamps of a row from one clock (the database's
+  now()); a Python clock read just before the transaction can be microseconds earlier.
 - an email has one "@", a dot after it, no whitespace, and at most 254 characters. This is a
   typo guard, not validation: the only proof an address works is the link arriving.
 
-`citext` makes email comparison and uniqueness case-insensitive in the database itself, so no
-query can forget to lowercase. The spec also listed `pgcrypto`, for gen_random_uuid(); that
-function has been built into PostgreSQL since version 13, so the extension isn't installed.
+`citext` makes email uniqueness case-insensitive in the database itself, and comparison too for
+literals and untyped binds (what `text()` sends). One trap for the repositories: a bind typed
+as String is sent as `::varchar`, PostgreSQL then compares as plain text, and the match is
+case-sensitive again. Repositories use `text()` binds or declare the column CITEXT; a test
+looks a user up through a bind in another letter case.
+
+The spec also listed `pgcrypto`, for gen_random_uuid(); that function has been built into
+PostgreSQL since version 13, so the extension isn't installed.
 
 Privileges (ADR-007 decision 5, least privilege): `api` reads and writes rows in these three
 tables and can't change their structure. `pipeline` gets nothing in `app`: it publishes
@@ -33,7 +41,8 @@ down_revision = "0002"
 branch_labels = None
 depends_on = None
 
-EMAIL_CHECK = r"email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' AND length(email) <= 254"
+# \s, not [:space:]: SQLAlchemy's text() reads ":name" as a bind parameter in some versions.
+EMAIL_CHECK = r"email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' AND length(email) <= 254"
 
 UPGRADE = rf"""
 CREATE EXTENSION IF NOT EXISTS citext;
@@ -57,11 +66,13 @@ CREATE TABLE app.magic_link (
     created_at  timestamptz NOT NULL DEFAULT now(),
     expires_at  timestamptz NOT NULL,
     consumed_at timestamptz,
-    CHECK (expires_at > created_at),
-    CHECK (consumed_at >= created_at)
+    CONSTRAINT magic_link_expires_after_created CHECK (expires_at > created_at),
+    CONSTRAINT magic_link_consumed_after_created CHECK (consumed_at >= created_at)
 );
--- The per-email request limit (3 an hour) counts recent rows for one email.
+-- The request limits count recent rows: 3 an hour for one email, 10 an hour for one address.
+-- The second index matters most under abuse, when the table is large and every request counts.
 CREATE INDEX magic_link_email_created_idx ON app.magic_link (email, created_at);
+CREATE INDEX magic_link_ip_created_idx ON app.magic_link (request_ip, created_at);
 
 CREATE TABLE app.session (
     id_hash      bytea PRIMARY KEY CHECK (octet_length(id_hash) = 32),
@@ -69,8 +80,8 @@ CREATE TABLE app.session (
     created_at   timestamptz NOT NULL DEFAULT now(),
     last_seen_at timestamptz NOT NULL DEFAULT now(),
     expires_at   timestamptz NOT NULL,
-    CHECK (expires_at > created_at),
-    CHECK (last_seen_at >= created_at)
+    CONSTRAINT session_expires_after_created CHECK (expires_at > created_at),
+    CONSTRAINT session_seen_after_created CHECK (last_seen_at >= created_at)
 );
 -- Account deletion and "log out everywhere" find a user's sessions; the cascade needs it too.
 CREATE INDEX session_user_id_idx ON app.session (user_id);
@@ -79,10 +90,11 @@ GRANT USAGE ON SCHEMA app TO api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.users, app.magic_link, app.session TO api;
 """
 
-# Dropping the schema drops its tables and, with them, the grants on them.
+# Dropping the schema drops its tables and, with them, the grants on them. It also deletes
+# every account: a downgrade is for tests, never for production data. The citext extension is
+# left installed: the upgrade may have found it already there, so it isn't ours to remove.
 DOWNGRADE = """
 DROP SCHEMA app CASCADE;
-DROP EXTENSION IF EXISTS citext;
 """
 
 
