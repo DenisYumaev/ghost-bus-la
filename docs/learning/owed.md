@@ -69,6 +69,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#58](https://github.com/DenisYumaev/ghost-bus-la/pull/58) | API stack on the VM: roles, image, Caddy, deploy | [ ] [051](quizzes/051-app-deploy.md) | [ ] | n/a | n/a |
 | [#59](https://github.com/DenisYumaev/ghost-bus-la/pull/59) | Publish to the VM over an SSM tunnel | n/a (covered by 051 and interview 15aa) | [ ] | n/a | n/a |
 | [#60](https://github.com/DenisYumaev/ghost-bus-la/pull/60) | Deploy on merge: OIDC role, deploy job, VM lock (ADR-030) | [ ] [052](quizzes/052-deploy-on-merge.md) | [ ] | n/a | n/a |
+| [#61](https://github.com/DenisYumaev/ghost-bus-la/pull/61) | M3: account tables (migration 0003) and sign-in tokens | [ ] [053](quizzes/053-accounts-schema-and-tokens.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 

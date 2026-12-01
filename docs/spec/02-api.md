@@ -285,6 +285,8 @@ create index on app.ghost_flag (service_date, line);
 
 Notes for the build:
 
+- **As built, migration 0003 (2026-11-30):** `users`, `magic_link` and `session`. Differences from the DDL above: `pgcrypto` isn't installed (`gen_random_uuid()` has been built into PostgreSQL since 13); `token_hash` and `id_hash` must be exactly 32 bytes; an expiry must be after its creation, and `consumed_at` and `last_seen_at` can't precede `created_at`; emails carry a typo-guard check (one `@`, a dot after it, no whitespace, at most 254 characters). The `api` role gets row access to these three tables only; `pipeline` gets nothing in `app`. The remaining tables arrive with the code that uses them.
+- Tokens and session IDs (`security/tokens.py`): 32 random bytes as 43 characters of unpadded URL-safe base64; only the SHA-256 of the bytes is stored; a presented token is accepted in its one canonical spelling and looked up by hash.
 - Account deletion is a hard delete; `on delete cascade` removes commutes, sessions, and outbox rows. Keep only anonymous aggregate counts.
 - `dedupe_key` is `<commute_id>:<cancellation_event_id>:<alert_type>`. The unique constraint is what guarantees one alert per commute per event.
 - Purge consumed or expired `magic_link` rows daily; purge expired sessions daily.

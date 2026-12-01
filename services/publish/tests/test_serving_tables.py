@@ -25,7 +25,7 @@ def warehouse(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def pg(database_url: str) -> Any:
     engine = create_engine(database_url)
     with engine.begin() as con:
-        con.execute(text("DROP SCHEMA IF EXISTS serving, ops CASCADE"))
+        con.execute(text("DROP SCHEMA IF EXISTS serving, ops, app CASCADE"))
         con.execute(text("DROP TABLE IF EXISTS public.alembic_version"))
     upgrade_to_head(database_url)
     yield engine

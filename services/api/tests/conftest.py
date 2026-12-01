@@ -25,7 +25,7 @@ def empty_db(database_url: str) -> Iterator[Engine]:
     """A database with no project schemas: every test starts from nothing."""
     engine = create_engine(database_url)
     with engine.begin() as con:
-        con.execute(text("DROP SCHEMA IF EXISTS serving, ops CASCADE"))
+        con.execute(text("DROP SCHEMA IF EXISTS serving, ops, app CASCADE"))
         con.execute(text("DROP TABLE IF EXISTS public.alembic_version"))
     yield engine
     downgrade_to_base(database_url)
@@ -46,7 +46,7 @@ def url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         pytest.skip("GHOSTBUS_TEST_DATABASE_URL not set (run make test-integration)")
     engine = create_engine(url)
     with engine.begin() as con:
-        con.execute(text("DROP SCHEMA IF EXISTS serving, ops CASCADE"))
+        con.execute(text("DROP SCHEMA IF EXISTS serving, ops, app CASCADE"))
         con.execute(text("DROP TABLE IF EXISTS public.alembic_version"))
     engine.dispose()
     upgrade_to_head(url)
