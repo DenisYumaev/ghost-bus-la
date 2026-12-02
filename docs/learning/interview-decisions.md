@@ -379,6 +379,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Least privilege:** `api` can change rows in the account tables but not their structure; `pipeline` can't read `app` at all.
 - **Record:** API spec sections 5 and 6; migration 0003; `security/tokens.py`; quiz 053.
 
+### 15ad. The sign-in flow: single use under concurrency, limits that can't be raced (M3)
+
+- **Single use is one SQL statement.** `UPDATE magic_link SET consumed_at = now() WHERE token_hash = … AND consumed_at IS NULL AND expires_at > now() RETURNING email`. Two simultaneous attempts both find the row, but the second waits on the first's row lock, then re-checks the `WHERE` and matches nothing. Rejected: read the row, check it in Python, then update. That is a check-then-act race, and a scanner racing the rider could get a second session. A test fires 8 threads at one token and expects exactly one session.
+- **Rate limits are counted in the database, under a lock.** 3 links an hour per email, 10 per address. Counting then inserting has the same race, so the request first takes a transaction-scoped advisory lock keyed on the email and on the address. An advisory lock is a lock on a number rather than a row, which is what's needed here because there may be no row yet. Rejected: the in-memory limiter, which forgets everything on each deploy.
+- **A refused request looks identical.** It stores nothing and returns nothing to send; the HTTP layer answers 202 either way. The request never reads `app.users`, so its work doesn't depend on whether an account exists.
+- **Email is sent after commit, never inside the transaction.** The function returns the message; the caller commits, then sends. A slow provider can't hold a transaction open, and a rollback can't leave a sent email pointing at a link that doesn't exist. The cost: if sending fails after commit, the link exists unsent and counts toward the limit.
+- **One clock.** Every timestamp is the database's `now()`. Tests simulate elapsed time by ageing stored rows, not by faking a clock the code doesn't read.
+- **Sessions slide cheaply.** Most requests only read the session; `last_seen_at` and the 30-day expiry are rewritten at most once an hour.
+- **Deletion is complete.** Sessions cascade; links are keyed by email, so one statement deletes the user and that email's links together.
+- **Record:** API spec sections 5 and 6; `repos/accounts.py`; `security/signin.py`; `tests/test_signin.py`; quiz 054.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
