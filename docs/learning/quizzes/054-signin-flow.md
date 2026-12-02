@@ -36,7 +36,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(lower(:email), 1))
 <details>
 <summary>Model answer</summary>
 
-It takes an advisory lock, a lock on a number instead of a row, held until the transaction ends. The number is a hash of the lowercased email. Two requests for the same email then run one after the other: the second waits, and when it counts the last hour's links it sees the first one's insert. A row lock couldn't do this, because before the first link there is no row to lock.
+It takes an advisory lock, a lock on a number instead of a row, held until the transaction ends. The number is a hash of the lowercased email. Two requests for the same email then run one after the other: the second waits, and when it counts the last hour's links it sees the first one's insert (each statement takes a fresh snapshot under READ COMMITTED). A row lock couldn't do this, because before the first link there is no row to lock.
 
 </details>
 
@@ -51,7 +51,7 @@ It takes an advisory lock, a lock on a number instead of a row, held until the t
 <details>
 <summary>Model answer</summary>
 
-Two requests arriving together (a double click, or an email scanner and the rider) could both read the row before either updates it, both see it unused, and both create a session. The link would no longer be single use. `test_two_simultaneous_verifications_yield_one_session` starts 8 threads behind a barrier and requires exactly one session.
+Two requests arriving together (a double click, or an email scanner and the rider) could both read the row before either updates it, both see it unused, and both create a session. The link would no longer be single use. `test_a_second_verification_waits_for_the_first_and_then_fails` holds the first attempt's transaction open, shows the second is waiting on a lock, commits, and requires the second to get nothing.
 
 </details>
 

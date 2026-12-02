@@ -2,6 +2,7 @@
 limits fall, what the email says, and that a malformed token never reaches a query. The
 repository is replaced by a recorder; `test_signin.py` runs the same flow on a real Postgres."""
 
+import ipaddress
 import json
 import uuid
 from pathlib import Path
@@ -11,6 +12,8 @@ import pytest
 from ghostbus_api.mail import FileMailer, Message
 from ghostbus_api.security import signin
 from ghostbus_api.security.tokens import hash_token
+from hypothesis import assume, given
+from hypothesis import strategies as st
 
 SITE = "https://labusreliability.example"
 
@@ -119,3 +122,57 @@ def test_the_file_mailer_writes_one_json_line_per_message(tmp_path: Path) -> Non
     lines = (tmp_path / "outbox" / "messages.jsonl").read_text().splitlines()
     assert [json.loads(line)["to"] for line in lines] == ["a@example.com", "b@example.com"]
     assert json.loads(lines[0])["text"] == "first\nline"
+
+
+def test_a_message_keeps_its_text_out_of_the_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    use(monkeypatch, FakeAccounts())
+    message = signin.request_link(None, "rider@example.com", None, site_url=SITE)  # type: ignore[arg-type]
+    assert message is not None
+    token = message.text.split("#token=")[1].split()[0]
+    assert token not in repr(message)
+    assert token not in str(message)
+
+
+@pytest.mark.parametrize(
+    ("client", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        (" 203.0.113.7 ", "203.0.113.7"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),  # IPv4 in IPv6 clothing is that IPv4 address
+        ("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::"),  # an IPv6 client is its /64
+        ("2001:db8:1:2::1", "2001:db8:1:2::"),
+        ("2001:db8:1:3::1", "2001:db8:1:3::"),
+        (None, None),
+        ("", None),
+        ("not-an-address", None),
+        ("203.0.113.7, 198.51.100.1", None),  # a raw forwarded-for list is not an address
+        ("203.0.113.7/24", None),
+    ],
+)
+def test_the_address_a_limit_counts(client: str | None, key: str | None) -> None:
+    assert signin.limit_address(client) == key
+
+
+@given(st.ip_addresses(v=6), st.integers(min_value=0, max_value=2**64 - 1))
+def test_every_address_in_one_ipv6_64_shares_a_limit(address: Any, host_bits: int) -> None:
+    sibling = type(address)((int(address) >> 64 << 64) | host_bits)
+    # IPv4 written as IPv6 is counted as that IPv4 address, not as a /64.
+    assume(address.ipv4_mapped is None and sibling.ipv4_mapped is None)
+    assert signin.limit_address(str(address)) == signin.limit_address(str(sibling))
+
+
+@given(st.one_of(st.none(), st.text(max_size=60), st.ip_addresses().map(str)))
+def test_any_input_gives_a_plain_address_or_none(client: str | None) -> None:
+    """Whatever a header carries, the repository gets a value `inet` accepts, or None."""
+    key = signin.limit_address(client)
+    if key is not None:
+        ipaddress.ip_address(key)  # parses, with no mask and no zone
+
+
+def test_the_limit_is_keyed_and_stored_by_the_normalized_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = use(monkeypatch, FakeAccounts())
+    client = "2001:db8:1:2:aaaa:bbbb:cccc:dddd"
+    signin.request_link(None, "rider@example.com", client, site_url=SITE)  # type: ignore[arg-type]
+    assert {c[-1] for c in fake.calls} == {"2001:db8:1:2::"}  # lock, count and insert agree

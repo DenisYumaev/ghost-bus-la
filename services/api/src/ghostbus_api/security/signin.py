@@ -6,6 +6,7 @@ commits. An email is never sent from inside a database transaction (hard rule 4)
 provider would hold the transaction open, and a rollback couldn't unsend the email.
 """
 
+import ipaddress
 import uuid
 from dataclasses import dataclass, field
 
@@ -25,6 +26,27 @@ class SignedIn:
     session_secret: str = field(repr=False)  # goes into the cookie; never logged
 
 
+def limit_address(client_ip: str | None) -> str | None:
+    """The address the per-address limit counts for a client, or None if there isn't a usable
+    one (the per-email limit still applies).
+
+    An IPv4 address is itself. An IPv6 client is its /64 network: a home or phone connection
+    is handed a whole /64, so counting single IPv6 addresses would give one client 2^64 tries.
+    An IPv4 address written in IPv6 form (::ffff:a.b.c.d) counts as that IPv4 address.
+    """
+    if client_ip is None:
+        return None
+    try:
+        address = ipaddress.ip_address(client_ip.strip())
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network((address, 64), strict=False).network_address)
+    return str(address)
+
+
 def request_link(
     con: Connection, email: str, request_ip: str | None, *, site_url: str
 ) -> Message | None:
@@ -32,12 +54,14 @@ def request_link(
     limit is reached. The caller answers the client identically either way (always 202), and
     this does the same work whether or not the email has an account: it never reads app.users.
     """
-    accounts.lock_requester(con, email, request_ip)
-    for_email, for_address = accounts.recent_links(con, email, request_ip)
+    address = limit_address(request_ip)
+    accounts.lock_requester(con, email, address)
+    for_email, for_address = accounts.recent_links(con, email, address)
     if for_email >= MAX_LINKS_PER_EMAIL or for_address >= MAX_LINKS_PER_ADDRESS:
         return None
     token = issue()
-    accounts.insert_link(con, token.hash, email, request_ip)
+    # What is stored is the limit's key (an IPv4 address or an IPv6 /64), not more.
+    accounts.insert_link(con, token.hash, email, address)
     # The token is in the URL fragment: browsers don't send a fragment to any server, so it
     # stays out of access logs and Referer headers. The page reads it and POSTs it (ADR-010).
     link = f"{site_url}/auth/verify#token={token.secret}"

@@ -7,6 +7,8 @@ Three rules hold in every statement here (they come from the reviews of migratio
 - **Untyped binds for email.** `text()` sends parameters untyped, so `citext` compares without
   case. A bind typed as a string would arrive as `varchar` and compare case-sensitively.
 - **Hashes only.** Callers pass the SHA-256 of a secret, never the secret.
+
+Callers run these inside `engine.begin()`: several write, including `session_user`.
 """
 
 import uuid
@@ -45,7 +47,12 @@ def recent_links(con: Connection, email: str, request_ip: str | None) -> tuple[i
 def lock_requester(con: Connection, email: str, request_ip: str | None) -> None:
     """Serialize concurrent requests for one email or from one address until this transaction
     ends. Without it, parallel requests would each count the same rows, each see room under the
-    limit, and each insert. The lock is on a hash of the value, so it needs no row to exist."""
+    limit, and each insert. The lock is on a hash of the value, so it needs no row to exist.
+
+    This relies on READ COMMITTED (PostgreSQL's default, and this engine's): each statement
+    takes a fresh snapshot, so the count that follows the wait sees what the lock holder
+    inserted. Under REPEATABLE READ the snapshot would predate the wait and miss it.
+    Email first, then address, always in that order, so two requests can't deadlock."""
     con.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(lower(:email), 1))"), {"email": email}
     )
@@ -72,7 +79,9 @@ def consume_link(con: Connection, token_hash: bytes) -> str | None:
     `consumed_at IS NULL`."""
     email: str | None = con.execute(
         text(
-            "UPDATE app.magic_link SET consumed_at = now() "
+            # greatest(): if the server clock stepped back since the link was made, the
+            # consumed-after-created check must not turn a good link into an error.
+            "UPDATE app.magic_link SET consumed_at = greatest(now(), created_at) "
             "WHERE token_hash = :h AND consumed_at IS NULL AND expires_at > now() "
             "RETURNING email::text"
         ),
@@ -108,7 +117,9 @@ def insert_session(con: Connection, id_hash: bytes, user_id: uuid.UUID) -> None:
 
 def session_user(con: Connection, id_hash: bytes) -> User | None:
     """The user of a live session, sliding its expiry if it was last seen over an hour ago.
-    Most requests only read; the write happens at most once an hour per session."""
+    Most requests only read; the write happens at most once an hour per session. Because it
+    can write, call it inside `engine.begin()`: on a connection that never commits, the slide
+    is rolled back and the session ends 30 days after it was created, however active."""
     row = con.execute(
         text(
             "SELECT u.id, u.email::text,"
@@ -126,8 +137,11 @@ def session_user(con: Connection, id_hash: bytes) -> User | None:
                 "UPDATE app.session SET last_seen_at = now(),"
                 " expires_at = now() + make_interval(days => :days) "
                 "WHERE id_hash = :h AND expires_at > now()"
+                # Re-checked here: of several requests arriving together after an idle
+                # hour, the first slides the session and the rest match nothing.
+                "  AND last_seen_at < now() - make_interval(mins => :slide)"
             ),
-            {"h": id_hash, "days": SESSION_DAYS},
+            {"h": id_hash, "days": SESSION_DAYS, "slide": SLIDE_AFTER_MINUTES},
         )
     return User(id=row[0], email=row[1])
 
@@ -138,7 +152,24 @@ def delete_session(con: Connection, id_hash: bytes) -> None:
 
 def delete_user(con: Connection, user_id: uuid.UUID) -> None:
     """Hard delete. Sessions go by cascade; sign-in links are keyed by email, so the cascade
-    doesn't reach them and they are removed here, in the same transaction."""
+    doesn't reach them and they are removed here, in the same transaction.
+
+    It takes the email's request lock first, so a sign-in request for the same email can't
+    slip a new link in between this statement's snapshot and its commit. Deleting the links
+    also clears that email's hourly count; the per-address limit still bounds a
+    request-verify-delete loop.
+
+    Known and accepted: a verification of a fresh link for the same email, running at the same
+    moment, locks the link row then the user row while this locks them the other way round.
+    PostgreSQL detects the deadlock and aborts one of the two; nothing is lost, and the HTTP
+    layer retries the aborted one once."""
+    con.execute(
+        text(
+            "SELECT pg_advisory_xact_lock(hashtextextended(lower(email::text), 1)) "
+            "FROM app.users WHERE id = :u"
+        ),
+        {"u": user_id},
+    )
     con.execute(
         text(
             "WITH gone AS (DELETE FROM app.users WHERE id = :u RETURNING email) "
