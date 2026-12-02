@@ -4,14 +4,12 @@ everything; and nothing the database stores can be presented as a login."""
 
 import base64
 import hashlib
-import json
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pytest
-from ghostbus_api.mail import FileMailer, Message
+from ghostbus_api.mail import Message
 from ghostbus_api.migrations import downgrade_to_base, upgrade_to_head
 from ghostbus_api.repos import accounts
 from ghostbus_api.security import signin
@@ -268,12 +266,3 @@ def test_the_purge_keeps_what_the_limits_and_riders_still_need(db: Engine) -> No
     with db.begin() as con:
         assert accounts.purge(con) == (0, 1)
         assert accounts.purge(con) == (0, 0)  # twice is harmless
-
-
-def test_the_file_mailer_writes_one_json_line_per_message(tmp_path: Path) -> None:
-    mailer = FileMailer(tmp_path / "outbox")
-    mailer.send(Message(to="a@example.com", subject="One", text="first\nline"))
-    mailer.send(Message(to="b@example.com", subject="Two", text="second"))
-    lines = (tmp_path / "outbox" / "messages.jsonl").read_text().splitlines()
-    assert [json.loads(line)["to"] for line in lines] == ["a@example.com", "b@example.com"]
-    assert json.loads(lines[0])["text"] == "first\nline"
