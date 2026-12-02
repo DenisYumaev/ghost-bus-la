@@ -16,6 +16,9 @@ def make_engine(database_url: str) -> Engine:
         pool_size=5,
         max_overflow=5,
         pool_pre_ping=True,
+        # Error messages name the statement but never its parameters: those can be a rider's
+        # email or address, and errors end up in logs.
+        hide_parameters=True,
         pool_timeout=3,  # a request waits at most 3 s for a connection, then gets a 503
         connect_args={
             "options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"
