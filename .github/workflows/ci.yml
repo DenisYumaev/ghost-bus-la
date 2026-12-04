@@ -58,8 +58,9 @@ jobs:
       - run: npm run build
 
   integration:
-    # Real Postgres 16 in Docker (compose.test.yml): migrations now, API and detector later
-    # (infra spec section 5; API spec section 9).
+    # Real Postgres 16 in Docker (compose.test.yml). Runs every test, not only the ones marked
+    # integration, so this is the job that measures coverage over the whole suite and enforces
+    # the floor (infra spec section 5; API spec section 9).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -69,7 +70,7 @@ jobs:
           enable-cache: true
       - name: Install (fails if uv.lock is out of date)
         run: uv sync --all-packages --locked
-      - name: Integration tests
+      - name: All tests with Postgres, coverage floor
         run: make test-integration
 
   infra:

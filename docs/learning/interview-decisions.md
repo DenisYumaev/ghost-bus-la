@@ -426,6 +426,14 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** Amazon SES (new accounts send only to verified addresses until AWS approves a request); Postmark (not compared in depth, since the free plan here covers launch); running a mail server (ADR-018).
 - **Record:** ADR-032; ADR-018; alerts spec section 5; quiz 056.
 
+### 15ah. The coverage floor is measured where every test can run
+
+- **Decision:** the 85% floor is enforced by the CI job that has Postgres and runs every test. The offline job prints coverage and doesn't gate on it.
+- **Why:** repository code (the SQL) is reached only by tests that need a real database, and those are skipped offline. Offline coverage was 85.33% against an 85% floor; with Postgres the same suite covers 96.34%. The offline number measured which tests could run, not how well the code is tested, and the next repository-heavy PR would have failed CI for no real reason.
+- **Rejected:** combining coverage files from two jobs (artifact plumbing and a third job, to save about 90 seconds of duplicated tests); lowering the floor (hides real drops); `# pragma: no cover` on repositories (lies about the code that most needs tests); mocking the database in offline tests (tests the mock, not the SQL).
+- **Cost:** the offline tests run twice in CI, once in each job. A drop in coverage is now only caught by the job that needs Docker, so locally it takes `make test-integration` to see the gated number.
+- **Record:** `Makefile` (`test`, `test-integration`); infra spec section 5; quiz 057.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
