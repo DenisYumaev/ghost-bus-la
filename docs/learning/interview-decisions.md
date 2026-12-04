@@ -391,6 +391,18 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Deletion is complete.** Sessions cascade; links are keyed by email, so one statement deletes the user and that email's links together.
 - **Record:** API spec sections 5 and 6; `repos/accounts.py`; `security/signin.py`; `tests/test_signin.py`; quiz 054.
 
+### 15ae. The sign-in endpoints: what only the HTTP layer can decide (M3; ADR-009, ADR-010, ADR-018)
+
+- **No passwords, and sessions in Postgres.** The product needs a working inbox anyway, because alerts go there, so a link in that inbox proves the one thing that matters. Sessions are rows so that logout and account deletion take effect on the next request on every device. Rejected: JWTs, which can't be revoked before they expire without a deny-list, which is the lookup again.
+- **CSRF is stopped by two headers, with nothing stored.** Every write must be `application/json` and carry an `Origin` from the allowlist. A cross-site form can't send JSON without a preflight we refuse, and no page can forge `Origin`. A missing `Origin` is a 403. With `SameSite=Lax` that covers it. Rejected: a CSRF token, which is for apps that post forms.
+- **A GET never signs anyone in.** Mail scanners fetch links. The link opens a page; the page POSTs the token from the URL fragment. The fragment never reaches a server, so the token isn't in any access log.
+- **One answer, whatever the truth.** Asking for a link is a 202 with the same body for a known email, an unknown one, and one over the limit. A bad link is one 400 whether used, expired or invented. A request stuck behind the per-email lock until the statement timeout is also a 202 that sends nothing.
+- **The honest exception is 503.** If no mailer is configured, or the send fails, the API says so for every email alike instead of promising a link. The public data endpoints start without a mailer; the development mailer, which writes links to a file, stops a public deployment from starting.
+- **The cookie is a holder; the row is the authority.** `HttpOnly; Secure; SameSite=Lax`, kept 400 days by the browser. The server ends the session 30 days after last use, so sliding the expiry is one `UPDATE` an hour and never a new `Set-Cookie`.
+- **A bug that tests could easily miss:** the session lookup also writes (the hourly slide). On a connection that never commits, everything works and the write is silently rolled back, so sessions would die 30 days after sign-in. The test reads the new expiry from a second connection.
+- **The client's address comes from the proxy, safely.** uvicorn trusts `X-Forwarded-For` only because Caddy, the single thing that can reach it, overwrites that header with the address it accepted the connection from.
+- **Record:** ADR-009, ADR-010, ADR-018; API spec sections 4.2, 5 and 6; `routers/auth.py`; `deps.py`; `tests/test_auth_endpoints.py`; quiz 055.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
