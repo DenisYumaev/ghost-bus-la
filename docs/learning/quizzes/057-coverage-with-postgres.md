@@ -57,7 +57,7 @@ Both make the number pass by making it mean less. A pragma removes the repositor
 <details>
 <summary>Model answer</summary>
 
-Each job could save its coverage data file as an artifact and a third job could merge them with `coverage combine` and apply the floor. That avoids running the offline tests twice, about 90 seconds. It costs two artifact steps, a third job, and path mapping so the two files agree on file names. For a suite this size the duplication is cheaper than the plumbing, and one command, `make test-integration`, gives the same gated number locally as in CI.
+Each job could save its coverage data file as an artifact and a third job could merge them with `coverage combine` and apply the floor. That avoids running the offline tests twice (about 90 seconds on the laptop, more on a CI runner). It costs two artifact steps, a third job, and path mapping so the two files agree on file names. For a suite this size the duplication is cheaper than the plumbing, and one command, `make test-integration`, gives the same gated number locally as in CI.
 
 </details>
 
@@ -70,6 +70,6 @@ Each job could save its coverage data file as an artifact and a third job could 
 <details>
 <summary>Model answer</summary>
 
-A coverage drop is no longer caught by `make test`, the command run most often. Someone without Docker running sees only the ungated offline number and finds out in CI. The gate also now depends on the Postgres container starting: if the integration job fails to start it, the job fails, which is visible, not silent. The thing to watch is the integration job's time, since it now runs the whole suite (about two and a half minutes of a 10-minute limit).
+A coverage drop is no longer caught by `make test`, the command run most often. Someone without Docker running sees only the ungated offline number and finds out in CI. The gate also now depends on the Postgres container starting: if the integration job fails to start it, the job fails, which is visible, not silent. The thing to watch is the integration job's time, since it now runs the whole suite: 6 min 33 s of its 10-minute limit on the first CI run (2 min 28 s on the laptop).
 
 </details>
