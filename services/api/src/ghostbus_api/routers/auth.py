@@ -14,10 +14,10 @@ from psycopg.errors import QueryCanceled
 from sqlalchemy.exc import OperationalError
 
 from ghostbus_api.deps import (
-    SESSION_COOKIE,
     client_address,
     current_user,
     once_more_on_deadlock,
+    session_cookie_name,
     session_hash,
     trusted_origin,
 )
@@ -53,7 +53,8 @@ def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
 def _cookie(request: Request) -> dict[str, Any]:
     """The attributes that identify the cookie. Clearing it must repeat them exactly."""
     return {
-        "key": SESSION_COOKIE, "path": "/", "domain": request.app.state.settings.cookie_domain,
+        "key": session_cookie_name(request), "path": "/",
+        "domain": request.app.state.settings.cookie_domain,
         "secure": True, "httponly": True, "samesite": "lax",
     }  # fmt: skip
 
@@ -86,7 +87,7 @@ def request_link(request: Request, body: LinkRequest) -> Response:
         raise Problem(503, "Sign-in is not available yet", "Email sending isn't set up.")
     try:
         with state.engine.begin() as con:
-            message = signin.request_link(
+            issued = signin.request_link(
                 con, body.email, client_address(request), site_url=state.settings.site_url
             )
     except OperationalError as error:
@@ -94,17 +95,20 @@ def request_link(request: Request, body: LinkRequest) -> Response:
             raise
         # It waited the whole statement timeout behind other requests for the same email or
         # address. That is a flood, so it is refused exactly like a request over the limit.
-        message = None
+        issued = None
     # The transaction has committed. Only now is the email sent (hard rule 4).
-    if message is not None:
+    if issued is not None:
         try:
-            state.mailer.send(message)
+            state.mailer.send(issued.message)
         except Exception as error:
             # The class only: the message holds a working link and the rider's address.
             log.warning(
                 "sign-in email not sent, request %s: %s",
                 request.state.request_id, type(error).__name__,
             )  # fmt: skip
+            # The unsent link is removed, so failed sends don't use up the rider's hourly limit.
+            with state.engine.begin() as con:
+                signin.withdraw_link(con, issued.token_hash)
             raise Problem(
                 503, "The sign-in email could not be sent", "Try again in a few minutes."
             ) from None

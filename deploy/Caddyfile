@@ -16,6 +16,14 @@ http://localhost {
 
 {$API_DOMAIN} {
 	encode zstd gzip
+	# The largest legitimate body is a small JSON object. Without a limit, one huge POST would
+	# be read into the API's memory (384 MB) before any check runs.
+	request_body {
+		max_size 64KB
+	}
+	# No trusted_proxies anywhere in this file, on purpose: Caddy then overwrites
+	# X-Forwarded-For with the address it accepted the connection from, and the API's sign-in
+	# limit per address relies on that (tests/test_deploy_app.py).
 	reverse_proxy api:8000
 	header {
 		Strict-Transport-Security "max-age=31536000"

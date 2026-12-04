@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -139,5 +139,12 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def on_error(request: Request, exc: Exception) -> JSONResponse:
-        log.exception("unhandled error, request %s", request.state.request_id)
+        if isinstance(exc, SQLAlchemyError):
+            # Not the message: PostgreSQL's DETAIL line quotes the row ("Key (email)=(…)"),
+            # which hide_parameters doesn't cover.
+            log.error(
+                "database error, request %s: %s", request.state.request_id, type(exc).__name__
+            )
+        else:
+            log.exception("unhandled error, request %s", request.state.request_id)
         return problem_response(request, 500, "Internal error")

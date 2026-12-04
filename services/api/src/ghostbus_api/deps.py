@@ -11,7 +11,13 @@ from ghostbus_api.problems import Problem
 from ghostbus_api.repos import accounts
 from ghostbus_api.security.tokens import MalformedToken, hash_token
 
-SESSION_COOKIE = "session"
+
+def session_cookie_name(request: Request) -> str:
+    """`__Host-session` for a host-only cookie. A browser accepts a `__Host-` cookie only over
+    https, with Path=/ and no Domain, so a page on a sibling subdomain can't plant a session
+    cookie that this API would read. With a configured parent domain the prefix isn't allowed,
+    and the name is plain `session`."""
+    return "session" if request.app.state.settings.cookie_domain else "__Host-session"
 
 
 def trusted_origin(request: Request) -> None:
@@ -33,7 +39,7 @@ def session_hash(request: Request) -> bytes | None:
     """The hash of the session cookie's secret, or None if there is no well-formed cookie.
     Nothing reaches the database for a cookie that can't be one of ours."""
     try:
-        return hash_token(request.cookies.get(SESSION_COOKIE) or "")
+        return hash_token(request.cookies.get(session_cookie_name(request)) or "")
     except MalformedToken:
         return None
 

@@ -73,6 +73,10 @@ def insert_link(con: Connection, token_hash: bytes, email: str, request_ip: str 
     )
 
 
+def delete_link(con: Connection, token_hash: bytes) -> None:
+    con.execute(text("DELETE FROM app.magic_link WHERE token_hash = :h"), {"h": token_hash})
+
+
 def consume_link(con: Connection, token_hash: bytes) -> str | None:
     """Mark the link used and return its email, or None if it is unknown, used or expired.
     One statement: of several simultaneous attempts, the row lock lets exactly one see

@@ -85,7 +85,7 @@ def test_extra_origins_are_allowed_only_when_listed() -> None:
 def test_without_a_well_formed_session_cookie_me_is_a_401(method: str, cookie: str | None) -> None:
     c = client(Outbox())
     if cookie is not None:
-        c.cookies.set("session", cookie)
+        c.cookies.set("__Host-session", cookie)
     response = c.request(method, "/v1/me", headers=JSON)
     assert response.status_code == 401
     assert response.json()["title"] == "Not signed in"
@@ -102,7 +102,7 @@ def test_a_malformed_token_is_refused_like_any_bad_link(token: str) -> None:
 def test_logging_out_without_a_session_still_clears_the_cookie() -> None:
     response = client(Outbox()).post("/v1/auth/logout", headers=JSON)
     assert response.status_code == 204
-    assert response.headers["set-cookie"].startswith('session="";')
+    assert response.headers["set-cookie"].startswith('__Host-session="";')
     assert response.headers["cache-control"] == "no-store"
 
 
@@ -111,7 +111,10 @@ def test_logging_out_without_a_session_still_clears_the_cookie() -> None:
     [
         "", "rider", "rider@", "@nowhere.org", "rider@example", "a@b@c.com", "ri der@example.com",
         "rider@exam ple.com", "rider@example.com\x00", "rider@exa​mple.com", "a\tb@example.com",
-        "r" * 250 + "@example.com", 7, None,
+        "r" * 250 + "@example.com", "r" * 5000 + "@example.com", 7, None,
+        # Address syntax: none of these may become a second spelling of victim@nowhere.org.
+        "a<victim@nowhere.org>", "victim@nowhere.org,b@nowhere.org", '"a b"@nowhere.org',
+        "a(comment)@nowhere.org", "a;b@nowhere.org", "a\\b@nowhere.org", "a:b@nowhere.org",
     ],
 )  # fmt: skip
 def test_an_email_that_cannot_be_one_is_a_422_that_does_not_echo_it(email: object) -> None:
@@ -203,6 +206,42 @@ def test_browsers_on_our_site_may_send_credentials_and_others_get_no_cors_header
     assert "access-control-allow-origin" not in theirs.headers
     read = c.get("/healthz", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in read.headers
+
+
+def test_a_session_cookie_planted_by_a_sibling_subdomain_is_not_read() -> None:
+    """Host-only cookies are named `__Host-session`, which a browser refuses to accept with a
+    Domain attribute. A plain `session` cookie (what another subdomain could set for the
+    parent domain) is ignored; with a configured parent domain the plain name is the one."""
+    host_only = client(Outbox())
+    host_only.cookies.set("session", "A" * 43)
+    assert (
+        host_only.post("/v1/auth/logout", headers=JSON)
+        .headers["set-cookie"]
+        .startswith('__Host-session="";')
+    )
+    shared = client(Outbox(), cookie_domain="labusreliability.example")
+    cleared = shared.post("/v1/auth/logout", headers=JSON).headers["set-cookie"]
+    assert cleared.startswith('session="";')
+    assert "Domain=labusreliability.example" in cleared
+
+
+def test_a_database_error_is_logged_by_class_not_by_message(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PostgreSQL's error text quotes row values ("Key (email)=(rider@…)"), so it stays out of
+    the log."""
+    from ghostbus_api.routers import auth
+    from sqlalchemy.exc import IntegrityError
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise IntegrityError("INSERT …", {}, Exception("Key (email)=(rider@nowhere.org) exists"))
+
+    monkeypatch.setattr(auth, "session_hash", boom)
+    response = client(Outbox()).post("/v1/auth/logout", headers=JSON)
+    assert response.status_code == 500
+    assert "IntegrityError" in caplog.text
+    assert "rider@nowhere.org" not in caplog.text
+    assert "rider@nowhere.org" not in response.text
 
 
 def deadlock() -> OperationalError:

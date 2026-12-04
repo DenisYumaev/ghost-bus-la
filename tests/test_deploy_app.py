@@ -10,7 +10,7 @@ import boto3
 import httpx
 import pytest
 from botocore.stub import ANY, Stubber
-from deploy_app import API_REPO, build_commands, deploy, resolve_instance_id
+from deploy_app import API_REPO, SITE_DOMAIN, build_commands, deploy, resolve_instance_id
 from init_secrets import NAMES, PREFIX, ensure
 
 SHA = "dd166b2524d2dde37e662e7e024a2bfe29f88474"
@@ -120,3 +120,29 @@ def test_init_secrets_creates_only_missing_parameters(ssm: tuple[Any, Stubber]) 
         else:
             stub.add_response("put_parameter", {"Version": 1}, params)
     assert ensure(client) == [PREFIX + "api-password", PREFIX + "pipeline-password"]
+
+
+def test_the_api_accepts_the_site_on_both_of_its_hosts_and_nothing_else() -> None:
+    """A browser's Origin is the host the rider is on. The site answers on the apex and on www,
+    so the deployed allowlist must hold exactly those two (API spec 5.3)."""
+    compose = (REPO / "deploy/compose.app.yml").read_text()
+    line = next(x for x in compose.splitlines() if "GHOSTBUS_ALLOWED_ORIGINS:" in x)
+    origins = line.split(":", 1)[1].strip().replace("${SITE_DOMAIN}", SITE_DOMAIN)
+    assert origins.split(",") == [
+        "https://labusreliability.com",
+        "https://www.labusreliability.com",
+    ]
+
+
+def test_caddy_bounds_request_bodies_and_trusts_no_forwarded_headers() -> None:
+    """Two things the API relies on Caddy for. A body limit, because the API reads a whole
+    body into memory before checking anything. And no `trusted_proxies` directive: without
+    one Caddy replaces a client's X-Forwarded-For with the address it saw, which is what the
+    per-address sign-in limit counts (checked against Caddy 2.10.2 on 2026-12-03, ADR-009)."""
+    directives = [
+        line.strip()
+        for line in (REPO / "deploy/Caddyfile").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert "max_size 64KB" in directives
+    assert not any(d.startswith("trusted_proxies") for d in directives)

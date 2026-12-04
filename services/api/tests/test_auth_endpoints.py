@@ -8,19 +8,23 @@ from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
+import psycopg.errors
 import pytest
 from fastapi.testclient import TestClient
 from ghostbus_api import db as db_module
 from ghostbus_api.mail import Message
 from ghostbus_api.main import create_app
 from ghostbus_api.migrations import downgrade_to_base, upgrade_to_head
+from ghostbus_api.repos import accounts
 from ghostbus_api.schemas.auth import LinkRequest
+from ghostbus_api.security import signin
 from ghostbus_api.settings import Settings
 from hypothesis import HealthCheck, given
 from hypothesis import settings as hypothesis_settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 from sqlalchemy import Engine, text
+from sqlalchemy.exc import OperationalError
 
 pytestmark = pytest.mark.integration
 
@@ -34,10 +38,16 @@ class Outbox:
     def __init__(self) -> None:
         self.sent: list[Message] = []
         self.broken = False
+        self.database: Engine | None = None
+        self.links_committed_at_send: list[int] = []
 
     def send(self, message: Message) -> None:
+        if self.database is not None:
+            # A separate connection sees only committed rows: the link must already be there.
+            self.links_committed_at_send.append(count(self.database, "magic_link"))
         if self.broken:
-            raise ConnectionError("provider down")
+            # A provider's error may quote the recipient; the API must not log it.
+            raise ConnectionError(f"provider down while sending to {message.to}")
         self.sent.append(message)
 
     def token(self) -> str:
@@ -56,14 +66,16 @@ def outbox() -> Outbox:
     return Outbox()
 
 
-def make_client(database_url: str, outbox: Outbox | None, **overrides: Any) -> TestClient:
+def make_client(
+    database_url: str, outbox: Outbox | None, host: str = "testserver", **overrides: Any
+) -> TestClient:
     app = create_app(
         settings=Settings(database_url=database_url, site_url=SITE, **overrides), mailer=outbox
     )
     # https, or the client would never send back a Secure cookie; a real client address, as
     # uvicorn's proxy-header handling provides behind Caddy.
     return TestClient(
-        app, base_url="https://testserver", raise_server_exceptions=False, client=(ADDRESS, 50000)
+        app, base_url=f"https://{host}", raise_server_exceptions=False, client=(ADDRESS, 50000)
     )
 
 
@@ -105,7 +117,7 @@ def test_the_whole_flow_request_verify_me_logout(
     assert verified.status_code == 204
     assert verified.headers["cache-control"] == "no-store"
     cookie = verified.headers["set-cookie"]
-    secret = re.match(r"session=([A-Za-z0-9_-]{43});", cookie)
+    secret = re.match(r"__Host-session=([A-Za-z0-9_-]{43});", cookie)
     assert secret, cookie
     attributes = {part.strip().lower() for part in cookie.split(";")[1:]}
     assert {"httponly", "secure", "samesite=lax", "path=/"} <= attributes
@@ -122,17 +134,22 @@ def test_the_whole_flow_request_verify_me_logout(
     assert count(db, "session") == 0  # the row is gone, not just the cookie
     assert client.get("/v1/me").status_code == 401
     # The old cookie, replayed by something that kept a copy, opens nothing.
-    client.cookies.set("session", secret.group(1))
+    client.cookies.set("__Host-session", secret.group(1))
     assert client.get("/v1/me").status_code == 401
 
 
 def test_the_cookie_carries_the_parent_domain_when_one_is_configured(
     db: Engine, database_url: str, outbox: Outbox
 ) -> None:
-    with make_client(database_url, outbox, cookie_domain="labusreliability.example") as c:
+    # The client keeps a Domain cookie only when it's talking to a host under that domain.
+    parent = {"host": "api.labusreliability.example", "cookie_domain": "labusreliability.example"}
+    with make_client(database_url, outbox, **parent) as c:
         ask(c)
         verified = c.post("/v1/auth/verify", headers=JSON, json={"token": outbox.token()})
         assert "domain=labusreliability.example" in verified.headers["set-cookie"].lower()
+        # `__Host-` forbids a Domain attribute, so a shared cookie has the plain name.
+        assert verified.headers["set-cookie"].startswith("session=")
+        assert c.get("/v1/me").status_code == 200
         out = c.post("/v1/auth/logout", headers=JSON)
         # A cookie is only cleared by a Set-Cookie with the same domain and path.
         assert "domain=labusreliability.example" in out.headers["set-cookie"].lower()
@@ -252,7 +269,7 @@ def test_deleting_the_account_removes_everything_and_ends_every_session(
 
         gone = phone.delete("/v1/me", headers=JSON)
         assert gone.status_code == 204
-        assert gone.headers["set-cookie"].startswith('session="";')
+        assert gone.headers["set-cookie"].startswith('__Host-session="";')
         assert count(db, "users") == 0
         assert count(db, "session") == 0
         assert count(db, "magic_link") == 1  # only the other person's link is left
@@ -302,23 +319,84 @@ def test_a_request_stuck_behind_the_lock_is_refused_quietly(
     assert count(db, "magic_link") == 1
 
 
-def test_an_email_that_could_not_be_sent_is_a_503_not_a_false_promise(
-    client: TestClient, outbox: Outbox
+def test_the_email_is_sent_only_after_the_link_is_committed(
+    client: TestClient, outbox: Outbox, db: Engine
+) -> None:
+    """Hard rule 4: never send from inside the transaction. Sent from inside it, the link's
+    row would not yet be visible to any other connection."""
+    outbox.database = db
+    assert ask(client).status_code == 202
+    assert outbox.links_committed_at_send == [1]
+
+
+def test_an_email_that_could_not_be_sent_is_a_503_and_uses_up_no_limit(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     outbox.broken = True
-    response = ask(client)
-    assert response.status_code == 503
-    assert response.json()["title"] == "The sign-in email could not be sent"
-    assert EMAIL not in response.text
+    for _ in range(5):  # more failures than the hourly limit of 3
+        response = ask(client)
+        assert response.status_code == 503
+        assert response.json()["title"] == "The sign-in email could not be sent"
+        assert EMAIL not in response.text
+    assert count(db, "magic_link") == 0  # each unsent link was withdrawn
+    assert "ConnectionError" in caplog.text
+    assert EMAIL not in caplog.text  # the provider's message named the rider; the log doesn't
     outbox.broken = False
-    assert ask(client).status_code == 202
+    assert ask(client).status_code == 202  # not a quiet refusal: this one is really sent
+    assert len(outbox.sent) == 1
+    assert outbox.token() not in caplog.text
+
+
+def deadlock_once(real: Any) -> Any:
+    calls: list[int] = []
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("UPDATE …", {}, psycopg.errors.DeadlockDetected())
+        return real(*args, **kwargs)
+
+    return flaky
+
+
+def test_verifying_survives_being_the_deadlock_victim_once(
+    client: TestClient, outbox: Outbox, db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ask(client)
+    monkeypatch.setattr(signin, "verify", deadlock_once(signin.verify))
+    response = client.post("/v1/auth/verify", headers=JSON, json={"token": outbox.token()})
+    assert response.status_code == 204
+    assert count(db, "session") == 1
+
+
+def test_deleting_survives_being_the_deadlock_victim_once(
+    client: TestClient, outbox: Outbox, db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in(client, outbox)
+    monkeypatch.setattr(accounts, "delete_user", deadlock_once(accounts.delete_user))
+    assert client.delete("/v1/me", headers=JSON).status_code == 204
+    assert count(db, "users") == 0
+
+
+def test_a_second_deadlock_in_a_row_is_a_503(
+    client: TestClient, outbox: Outbox, db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ask(client)
+
+    def always(*args: Any, **kwargs: Any) -> Any:
+        raise OperationalError("UPDATE …", {}, psycopg.errors.DeadlockDetected())
+
+    monkeypatch.setattr(signin, "verify", always)
+    response = client.post("/v1/auth/verify", headers=JSON, json={"token": outbox.token()})
+    assert response.status_code == 503
+    assert count(db, "session") == 0
 
 
 def test_the_database_being_down_is_a_503_for_sign_in_too(outbox: Outbox) -> None:
     dead = "postgresql+psycopg://nobody:x@127.0.0.1:1/nothing"
     with make_client(dead, outbox) as c:
         assert ask(c).status_code == 503
-        c.cookies.set("session", "A" * 43)
+        c.cookies.set("__Host-session", "A" * 43)
         assert c.get("/v1/me").status_code == 503
     assert outbox.sent == []
 

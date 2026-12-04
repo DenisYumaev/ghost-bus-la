@@ -9,6 +9,10 @@ from ghostbus_api.schemas import examples
 # The same rule as the table check in migration 0003: one @, a dot after it, no whitespace.
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 MAX_EMAIL_LENGTH = 254
+# Characters that mean something in an email header's address syntax ("Name <a@b>", lists,
+# comments, quoting). No ordinary address has them, and refusing them here means "x<a@b.com>"
+# can't be a second spelling of a@b.com with its own hourly limit, or reach a To: header.
+_ADDRESS_SYNTAX = set('<>()[],;:"\\')
 
 
 def plausible_email(value: str) -> bool:
@@ -19,6 +23,7 @@ def plausible_email(value: str) -> bool:
         len(value) <= MAX_EMAIL_LENGTH
         and _EMAIL.fullmatch(value) is not None
         and value.isprintable()
+        and not _ADDRESS_SYNTAX & set(value)
     )
 
 
@@ -29,7 +34,9 @@ class LinkRequest(BaseModel):
         "json_schema_extra": {"examples": [{"email": "rider@example.com"}]},
     }
 
-    email: str = Field(description="Where to send the sign-in link.")
+    # max_length bounds the work before the validator runs; the real limit (254) is applied
+    # after trimming.
+    email: str = Field(max_length=320, description="Where to send the sign-in link.")
 
     @field_validator("email")
     @classmethod

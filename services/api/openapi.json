@@ -773,6 +773,7 @@
         "properties": {
           "email": {
             "description": "Where to send the sign-in link.",
+            "maxLength": 320,
             "title": "Email",
             "type": "string"
           }

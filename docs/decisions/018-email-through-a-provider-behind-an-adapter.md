@@ -15,7 +15,7 @@ Two things send email: sign-in links (M3) and cancellation alerts (M3). Both are
 2. **Production email goes through a transactional email provider's API,** written as one adapter class when the provider is chosen. The project does not run a mail server.
 3. **`FileMailer` is the development and test mailer.** It appends messages to a file. Those messages hold working sign-in links, so the app refuses to start with it when the site is public (https).
 4. **No mailer configured means sign-in is off:** `POST /v1/auth/magic-link` answers 503 for every email alike. Everything else starts and serves.
-5. **Email is sent only after the database transaction commits** (hard rule 4). A failed send is a 503 for sign-in; alerts retry from the outbox (ADR-008 in the register).
+5. **Email is sent only after the database transaction commits** (hard rule 4). A failed send is a 503 for sign-in, and the unsent link is deleted so it doesn't count toward the rider's hourly limit; alerts retry from the outbox (ADR-008 in the register).
 6. **A message's text is kept out of its `repr`,** and a send failure logs the error's class only: the text holds a working link and the address is personal data.
 
 ## Why
