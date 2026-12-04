@@ -205,7 +205,7 @@ Write a one-page threat model in `docs/security.md`: assets (emails, commute pat
 | EBS 30 GB gp3 | about $2.40 |
 | S3 storage and requests | $1 to $2 |
 | Domain | about $1 (billed yearly) |
-| Vercel, email, monitoring free tiers | $0 (`VERIFY` limits) |
+| Vercel, email, monitoring free tiers | $0 (email checked 2026-12-04: Resend, 100 a day and 3,000 a month, ADR-032; Vercel and monitoring still `VERIFY` limits) |
 | **Total** | **about $33** |
 
 New-account credits cover the first months. The account is on the paid plan, so the budget alerts are the safety net.

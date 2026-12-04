@@ -84,12 +84,12 @@ The unfinished commute is kept in `sessionStorage` (wrapped in try/catch) throug
 | Largest Contentful Paint | ≤ 2.5 s |
 | Cumulative Layout Shift | ≤ 0.1 |
 | Interaction to Next Paint | ≤ 200 ms |
-| JavaScript shipped on public pages | ≤ 120 KB compressed |
+| JavaScript shipped on public pages | ≤ 180 KB compressed |
 | Lighthouse performance and accessibility | ≥ 90 |
 
 Lighthouse CI runs on every PR against the Vercel preview and fails the build under budget.
 
-**Measured 2026-11-19 (PR #54, production build, `next start`):** the line page loads 8 scripts, 179 KB gzip. About 1.2 KB is this app's code; the rest is the Next.js 16 and React 19 runtime that every App Router page loads, even one with no client components. The 120 KB budget can't be met with the stack this spec chooses. That is an open question for the owner (SPEC section 10), to be decided before the M5 Lighthouse gate.
+**Measured 2026-11-19 (PR #54, production build, `next start`):** the line page loads 8 scripts, 179 KB gzip. About 1.2 KB is this app's code; the rest is the Next.js 16 and React 19 runtime that every App Router page loads, even one with no client components. The original 120 KB budget couldn't be met with the stack this spec chooses, so the owner raised it to 180 KB on 2026-12-04: what the framework costs, with almost no room for code of our own. The alternative, keeping 120 KB and replacing Next.js, would have meant rewriting every M2 page to save bytes that are cached after the first visit.
 
 ## 8. Measurement without tracking
 

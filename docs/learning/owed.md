@@ -72,6 +72,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#61](https://github.com/DenisYumaev/ghost-bus-la/pull/61) | M3: account tables (migration 0003) and sign-in tokens | [ ] [053](quizzes/053-accounts-schema-and-tokens.md) | [ ] | n/a | n/a |
 | [#63](https://github.com/DenisYumaev/ghost-bus-la/pull/63) | M3: sign-in flow (repository, single-use links, limits, sessions) | [ ] [054](quizzes/054-signin-flow.md) | [ ] | n/a | n/a |
 | [#65](https://github.com/DenisYumaev/ghost-bus-la/pull/65) | M3: sign-in endpoints (cookie, origin check, CORS; ADR-009, 010, 018) | [ ] [055](quizzes/055-signin-endpoints.md) | [ ] | n/a | n/a |
+| [#68](https://github.com/DenisYumaev/ghost-bus-la/pull/68) | Decisions: withdrawal rule (ADR-031), Resend (ADR-032), JS budget 180 KB | [ ] [056](quizzes/056-withdrawal-rule-and-resend.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 

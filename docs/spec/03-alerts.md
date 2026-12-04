@@ -34,15 +34,17 @@ It never calls Metro itself. This keeps one source of truth for what was fetched
 
 ### 3.3 Diff, per snapshot
 
-For each trip in the snapshot marked `CANCELED`:
+A trip's state in a snapshot is its chosen report: the newest by Metro's timestamp, then the one with a vehicle, then entity key, the same order as `stg_trip_reports` (ADR-031 decision 1). Metro sometimes publishes a trip twice in one snapshot, and the stale copy can still say `SCHEDULED`.
+
+For each trip whose state in the snapshot is `CANCELED`:
 
 1. Compute `source_key` and `service_date`.
-2. Upsert into `app.cancellation_event` on `(source, source_key, service_date)`: insert with `first_seen_at = fetched_at`, or update `last_seen_at`.
+2. Upsert into `app.cancellation_event` on `(source, source_key, service_date)`: insert with `first_seen_at = fetched_at`, or update `last_seen_at`. If the event was withdrawn, clear `withdrawn_at` and return its outbox rows suppressed as `withdrawn` to `pending`: the trip was canceled a second time (ADR-031 decision 4; 11 of 145 returns to `SCHEDULED` in `docs/research/cancellation-withdrawals.md`).
 3. If the row was inserted (a new event), run matching (section 4) **in the same transaction**.
 
 Then, for open events:
 
-4. If the trip is back to `SCHEDULED` in this snapshot, or has left the stream, and its scheduled start is still ahead, set `withdrawn_at` (the cancellation was pulled; P1 sends a "may be running again" follow-up).
+4. If the trip's state is `SCHEDULED` in this snapshot and the snapshot's `fetched_at` is before the event's `scheduled_start`, set `withdrawn_at` (the cancellation was pulled; P1 sends a "may be running again" follow-up). An event with no `scheduled_start` is never withdrawn. A trip that is merely absent from a snapshot is not withdrawn either: the event stays open until step 5 closes it. ADR-031 is the source of this rule, and `rt_canceled` in the pipeline follows the same one (pipeline spec section 6.2), so alerts and outcomes agree.
 5. If the trip's scheduled end has passed, close the event. Canceled entries stay in the stream for hours after the trip's time, so events close by time, never by absence.
 
 On its first run the detector sees cancellations that were announced before it started. It records them as events with `first_seen_at` set to that snapshot, and the `too_late` rule keeps stale ones from being sent.
@@ -51,7 +53,7 @@ Commit the event upserts, the outbox inserts, and the cursor advance in **one tr
 
 ### 3.4 Fail closed
 
-If a snapshot fails to parse, or its schema fingerprint isn't approved, the detector does not guess. It leaves the cursor where it is, raises a `detector_blocked` alert, and retries the same file every minute. Raw data keeps landing through `ingest` regardless. A snapshot logged as partial is never used to withdraw events, so a dropped connection isn't read as "everything was reinstated".
+If a snapshot fails to parse, or its schema fingerprint isn't approved, the detector does not guess. It leaves the cursor where it is, raises a `detector_blocked` alert, and retries the same file every minute. Raw data keeps landing through `ingest` regardless. A snapshot logged as partial is processed like any other: absence never withdraws an event (ADR-031), so a dropped connection can't be read as "everything was reinstated", and an explicit `SCHEDULED` report still counts.
 
 ## 4. Matching events to commutes
 
@@ -121,8 +123,9 @@ Suppressed rows are kept. The share suppressed as `too_late` is a product metric
 
 ### 5.4 Sending
 
-- One provider behind an interface: `EmailProvider.send(message, idempotency_key) -> message_id`. Ship one real adapter and a file-writing adapter for local development and tests.
-- Pass `dedupe_key` as the provider's idempotency key if it supports one (`VERIFY`). If a worker crashes after the provider accepts the email but before the row is marked `sent`, the retry is then absorbed by the provider. If the provider has no such feature, the residual risk is one duplicate email in that narrow crash window; state it in the ADR.
+- One provider behind an interface, the `Mailer` of ADR-018 as extended by ADR-032: `send(message) -> message_id`, where the message carries an optional idempotency key. One real adapter (Resend) and a file-writing adapter for local development and tests.
+- The email is rendered once, when the outbox row is written, and stored in `payload`. Every attempt sends those same bytes: Resend answers a repeated key with a different body with a 409 (ADR-032 decision 5).
+- Pass `dedupe_key` as the provider's idempotency key. Checked 2026-12-04: Resend takes an `Idempotency-Key` header and keeps keys for 24 hours (ADR-032). If a worker crashes after the provider accepts the email but before the row is marked `sent`, the retry is then absorbed by the provider.
 - Retry schedule for transient failures (timeouts, 429, 5xx): 15 s, 60 s, 4 min, 15 min, 1 h. Then `dead`.
 - Permanent failures (invalid address, hard bounce): `dead` at once, and pause the user's commutes after two hard bounces.
 
@@ -171,7 +174,7 @@ Sender domain is authenticated with SPF, DKIM, and DMARC before the first real s
 | Feed returns garbage or changes shape | Detector fails closed and pages | No false "all clear" |
 | Feed outage, then recovery | Catch-up processes snapshots in order; late ones are suppressed | `too_late` rule |
 | Two detectors started by mistake | Second one can't take the advisory lock and exits | `pg_try_advisory_lock` at startup |
-| Clock skew | All comparisons use database time (`now()`) | One clock |
+| Clock skew | Send-time comparisons (`too_late`, retries) use database time (`now()`); the detector's withdrawal test uses the snapshot's `fetched_at` so a replay gives the same events (ADR-031 decision 2) | One clock per question |
 
 ## 8. Likely-missing flags (P1) and alerts from them (P2, gated)
 
@@ -209,13 +212,14 @@ Write the result up in `docs/research/likely-missing-scoring.md` with a go/no-go
 | `detector_lag_seconds` (now minus newest processed snapshot) | Gauge |
 | `detector_blocked` | Gauge (0 or 1) |
 | `cancellation_events_open` | Gauge |
+| `cancellation_events_absent` (open events, start still ahead, missing from the newest snapshot; ADR-031 decision 8) | Gauge |
 
 Alert rules and their runbook entries are in the infra spec.
 
 ## 10. Tests
 
-- **Unit:** stable key; diff logic (new, seen again, withdrawn, expired); local day and time matching across midnight and on DST change dates; suppression rules; retry schedule.
+- **Unit:** stable key; diff logic (new, seen again, withdrawn, canceled again after a withdrawal, a stale `SCHEDULED` duplicate, expired); local day and time matching across midnight and on DST change dates; suppression rules; retry schedule.
 - **Integration (real Postgres):** snapshot to outbox in one transaction; commute created after an event still matches; account deletion removes pending alerts.
-- **Property-based (Hypothesis):** generate random sequences of snapshots, replays, detector crashes (abort at a random statement), and worker crashes. Invariants: at most one `sent` row per `dedupe_key`; every matched (commute, event) pair has exactly one outbox row; no row is `sent` after its `too_late` cutoff.
+- **Property-based (Hypothesis):** generate random sequences of snapshots, replays, detector crashes (abort at a random statement), and worker crashes. Invariants: at most one `sent` row per `dedupe_key`; every matched (commute, event) pair has exactly one outbox row; no row is `sent` after its `too_late` cutoff; for any sequence of states, the event's final withdrawn flag equals `not rt_canceled` as the pipeline computes it (ADR-031 decision 7).
 - **Replay test:** a recorded day of real cancellation snapshots runs through detector and worker with the file adapter; the set of emails is identical across three runs.
 - **Concurrency:** two workers against 500 pending rows; every row sent exactly once.

@@ -333,7 +333,7 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Decision:** `/lines/[line]` is a server component generated on first request and cached (ISR). The cancellations fetch revalidates every 60 s, and the lowest fetch revalidate sets the page's, so the page regenerates each minute while the detail and grid fetches come from the fetch cache (300 s). It opens with one sentence ("Over the past 28 days, 5% of line 720's trips never ran", or "over the 17 days tracked so far" while the archive is younger), then the range and the counts behind it, then announced cancellations, then each direction's heatmap.
 - **Heatmap:** server-rendered SVG. Each cell is focusable and carries a text label ("Weekdays, 5 PM: 5% of 412 trips never ran, range 4 to 7%"). Suppressed cells are hatched and say "not enough data". A `<details>` table repeats every cell, which needs no JavaScript to toggle.
 - **Partial failure:** a 404 or 503 for one direction or for cancellations shows "unavailable" in that section, never an empty list that looks like a quiet day. Only a 404 for the line itself is "not found"; a 503 (database down) reaches the error page, whose retry calls `router.refresh()` so the server render actually runs again. The review caught the first version mapping 503 to not-found.
-- **Measured trade-off:** the page ships 179 KB of gzipped JavaScript, about 1.2 KB of it ours. The Next.js runtime alone breaks the spec's 120 KB budget, so that budget is an open owner question, not something to fix quietly.
+- **Measured trade-off:** the page ships 179 KB of gzipped JavaScript, about 1.2 KB of it ours. The Next.js runtime alone broke the spec's 120 KB budget. That went to the owner as an open question instead of being fixed quietly, and he raised the budget to 180 KB on 2026-12-04.
 - **Record:** web spec sections 3, 4 and 7; `web/app/lines/[line]/page.tsx`; quiz 048.
 
 ### 15z. The web build never needs the API
@@ -404,6 +404,27 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Found in review, and why the tests missed it:** the deploy configured the apex domain as the only allowed origin while riders are on `www`, so every sign-in request would have been a 403. The tests used one made-up origin for both sides. The deploy now lists both hosts, and a test reads the compose file.
 - **A risk accepted on purpose:** a link signs in whoever opens it, so an attacker can send someone a link to the attacker's own account. Binding links to the requesting browser would stop that and break "ask on the laptop, open on the phone".
 - **Record:** ADR-009, ADR-010, ADR-018; API spec sections 4.2, 5 and 6; `routers/auth.py`; `deps.py`; `tests/test_auth_endpoints.py`; quiz 055.
+
+### 15af. When a cancellation counts as withdrawn (M3; ADR-031)
+
+- **Decision:** an announced cancellation is withdrawn only when the feed shows the trip `SCHEDULED` again before its scheduled start. A trip that is just missing from a snapshot stays canceled until its scheduled end. A withdrawal is reversible: a second `CANCELED` reopens the event and revives its suppressed alert.
+- **Why:** withdrawing an event suppresses an alert, so a false withdrawal is an alert that vanishes. A return to `SCHEDULED` is Metro saying something; absence is Metro saying nothing, and the likely cause is a gap on our side.
+- **The evidence:** over service dates Nov 15–29, no cancellation went permanently quiet before departure without being scheduled again. Of 145 returns to `SCHEDULED` before departure, 134 stuck and every one of those trips ran; 11 were canceled again, up to 106 minutes later, and none of those ran in full (`docs/research/cancellation-withdrawals.md`).
+- **Found in review:** the first query only counted returns that stuck (it used `reinstated_at`, defined after the *last* cancellation), which made the signal look perfect: survivorship bias. Counting every return found the 11, and a one-way withdrawal would have silenced those alerts for good.
+- **One clock per question:** the withdrawal test compares the snapshot's fetch time with the scheduled start, not `now()`, so replaying old snapshots gives the same events as reading them live.
+- **Why it was a real question:** the pipeline and the alerts spec had different rules. A rider could have had an alert suppressed for a trip the site counts as an announced cancellation. The fix was to pick one rule, with data, and make both sides share it.
+- **Rejected:** absence as a withdrawal (every feed gap suppresses alerts); absence after N snapshots (a threshold for an event never observed); never withdrawing (wrong advice for the 134).
+- **Record:** ADR-031; alerts spec section 3.3; `scripts/research_withdrawals.py`; quiz 056.
+
+### 15ag. Resend as the email provider, without its SDK (M3; ADR-032)
+
+- **Decision:** Resend sends sign-in links and alerts. The adapter is one `httpx` call to `POST /emails` behind the `Mailer` interface from ADR-018.
+- **Why Resend:** free at launch volume (100 emails a day, 3,000 a month), no approval wait before sending to real addresses, and an `Idempotency-Key` header.
+- **What the idempotency key adds to the outbox:** the outbox stops duplicates when our worker crashes before the provider answers. The key covers the last gap: the provider accepted the email and we never saw the reply. The retry sends the same key, and Resend returns the first result instead of sending again. Keys last 24 hours; the retry schedule gives up after about 80 minutes, so a retry never outlives its key. The email is rendered once and stored, because the same key with a different body is a 409.
+- **Why no SDK:** it would be a new dependency in the API's request path for one JSON request, and `httpx` can be mocked at the transport in tests.
+- **The limit to be honest about:** 100 emails a day across the whole account, sign-in links included. Fine for building and the first riders, not for the launch-week target of 100 riders. Hitting the quota is a 429, which the worker treats as a failed send and which raises an ops alert; that alert is the signal to pay for the next plan.
+- **Rejected:** Amazon SES (new accounts send only to verified addresses until AWS approves a request); Postmark (not compared in depth, since the free plan here covers launch); running a mail server (ADR-018).
+- **Record:** ADR-032; ADR-018; alerts spec section 5; quiz 056.
 
 ### 16. Ingest every line; scope the headline numbers
 

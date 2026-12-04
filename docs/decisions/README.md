@@ -23,7 +23,7 @@ Update this table in the same PR that adds or changes an ADR.
 | [009](009-passwordless-email-links-server-side-sessions.md) | Sign-in is an emailed single-use link; sessions live in Postgres; origin check on every write | Accepted | Writes out SPEC section 5 |
 | [010](010-verification-is-a-post-from-a-page.md) | A sign-in link opens a page that POSTs the token; a GET never signs anyone in | Accepted | Writes out SPEC section 5 |
 | [013](013-sync-fastapi-with-a-pool.md) | Sync FastAPI endpoints with a connection pool, server-side timeouts, served by uvicorn | Accepted | Adds uvicorn to the stack |
-| [018](018-email-through-a-provider-behind-an-adapter.md) | Email goes through a transactional provider behind one small interface; no mailer means sign-in is off | Accepted; the provider is still open | Writes out SPEC section 5 |
+| [018](018-email-through-a-provider-behind-an-adapter.md) | Email goes through a transactional provider behind one small interface; no mailer means sign-in is off | Accepted; the provider is chosen in 032 | Writes out SPEC section 5 |
 | [021](021-realtime-source-websocket.md) | Realtime source: WebSocket snapshots; cancellations from trip updates | Accepted | Supersedes 001 decisions 1 and 3 |
 | [022](022-claude-writes-all-review-replaces-gates.md) | Claude writes all code and ADRs; quizzes logged, not gated; tests and independent review replace the owner gates | Accepted | Supersedes 003 decision 1, learning spec section 3, and the owner Why-rewrite rule |
 | [023](023-dbt-reads-a-local-marker-filtered-copy.md) | dbt reads a local, marker-filtered copy of derived data | Accepted | Supersedes pipeline spec section 6's "read Parquet from S3" for M1 |
@@ -34,6 +34,8 @@ Update this table in the same PR that adds or changes an ADR.
 | [028](028-line-slugs-in-urls.md) | Lines are identified in URLs by a slug (`10-48`, `dodger-stadium-express`) | Accepted | Supersedes API spec section 1's line-in-path rule |
 | [029](029-current-cancellations-in-m2.md) | Current cancellations from the 10-minute build in M2 (as of the newest fetch), from the detector in M3 | Accepted | Settles the API spec's open source for `/v1/cancellations/current` |
 | [030](030-deploy-on-merge-oidc-ssm.md) | A merge to main deploys the app through GitHub OIDC and SSM Run Command | Proposed | Fills in infra spec section 6: trust rule, permissions, one deploy at a time |
+| [031](031-withdrawn-means-scheduled-again.md) | An announced cancellation is withdrawn only when the feed shows the trip `SCHEDULED` again before its start; absence is not a withdrawal | Accepted | Settles SPEC section 10; changes alerts spec section 3.3 step 4 |
+| [032](032-resend-email-provider.md) | Resend is the email provider, called over HTTPS with `httpx` | Accepted | Fills in the provider ADR-018 left open; adds Resend to the stack |
 
 ## Planned
 
@@ -53,7 +55,7 @@ Already decided in `docs/SPEC.md` section 5, which holds the one-line why and th
 | 005 | Likely-missing detector: micro-batch baseline first, streaming only on evidence | M5–M6 |
 | 020 | Dataset on Hugging Face and GitHub Releases, not a public bucket | M6 |
 
-New decisions that come up during the build take the next free number after 030.
+New decisions that come up during the build take the next free number after 032.
 
 ## Template
 
