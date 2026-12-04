@@ -60,3 +60,12 @@ def hash_token(candidate: str) -> bytes:
     if _encode(raw) != candidate:
         raise MalformedToken("not a token")
     return hashlib.sha256(raw).digest()
+
+
+def well_formed(candidate: str) -> bool:
+    """Whether the text could be a token we issued. Says nothing about whether it exists."""
+    try:
+        hash_token(candidate)
+    except MalformedToken:
+        return False
+    return True

@@ -34,7 +34,8 @@ def db(empty_db: Engine, database_url: str) -> Iterator[Engine]:
 
 def request(db: Engine, email: str = EMAIL, ip: str | None = IP) -> Message | None:
     with db.begin() as con:
-        return signin.request_link(con, email, ip, site_url=SITE)
+        issued = signin.request_link(con, email, ip, site_url=SITE)
+    return issued.message if issued else None
 
 
 def token_in(message: Message) -> str:

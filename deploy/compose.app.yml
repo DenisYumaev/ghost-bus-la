@@ -64,6 +64,9 @@ services:
     environment:
       GHOSTBUS_DATABASE_URL: postgresql+psycopg://api:${API_DB_PASSWORD}@postgres:5432/ghostbus
       GHOSTBUS_SITE_URL: https://${SITE_DOMAIN:?SITE_DOMAIN must be set}
+      # The site answers on the apex and on www (both on Vercel). A browser's Origin header is
+      # whichever one the rider is on, so sign-in must accept both and nothing else.
+      GHOSTBUS_ALLOWED_ORIGINS: https://${SITE_DOMAIN},https://www.${SITE_DOMAIN}
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

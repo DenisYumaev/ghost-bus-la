@@ -51,6 +51,14 @@ class FakeAccounts:
         self.calls.append(("insert_session", id_hash, user_id))
 
 
+def request_link(con: Any, email: str, ip: str | None, *, site_url: str) -> Message | None:
+    issued = signin.request_link(con, email, ip, site_url=site_url)
+    if issued is None:
+        return None
+    assert hash_token(issued.message.text.split("#token=")[1].split()[0]) == issued.token_hash
+    return issued.message
+
+
 def use(monkeypatch: pytest.MonkeyPatch, fake: FakeAccounts) -> FakeAccounts:
     monkeypatch.setattr(signin, "accounts", fake)
     return fake
@@ -64,7 +72,7 @@ def test_the_limits_fall_at_three_per_email_and_ten_per_address(
     monkeypatch: pytest.MonkeyPatch, for_email: int, for_address: int, sent: bool
 ) -> None:
     fake = use(monkeypatch, FakeAccounts(for_email, for_address))
-    message = signin.request_link(None, "rider@example.com", "203.0.113.7", site_url=SITE)  # type: ignore[arg-type]
+    message = request_link(None, "rider@example.com", "203.0.113.7", site_url=SITE)
     assert (message is not None) is sent
     stored = [c for c in fake.calls if c[0] == "insert_link"]
     assert len(stored) == (1 if sent else 0)  # a refused request stores nothing
@@ -74,7 +82,7 @@ def test_the_limits_fall_at_three_per_email_and_ten_per_address(
 
 def test_the_email_carries_the_token_whose_hash_was_stored(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = use(monkeypatch, FakeAccounts())
-    message = signin.request_link(None, "rider@example.com", None, site_url=SITE)  # type: ignore[arg-type]
+    message = request_link(None, "rider@example.com", None, site_url=SITE)
     assert message is not None
     assert message.to == "rider@example.com"
     prefix = f"{SITE}/auth/verify#token="
@@ -126,7 +134,7 @@ def test_the_file_mailer_writes_one_json_line_per_message(tmp_path: Path) -> Non
 
 def test_a_message_keeps_its_text_out_of_the_repr(monkeypatch: pytest.MonkeyPatch) -> None:
     use(monkeypatch, FakeAccounts())
-    message = signin.request_link(None, "rider@example.com", None, site_url=SITE)  # type: ignore[arg-type]
+    message = request_link(None, "rider@example.com", None, site_url=SITE)
     assert message is not None
     token = message.text.split("#token=")[1].split()[0]
     assert token not in repr(message)
@@ -174,5 +182,5 @@ def test_the_limit_is_keyed_and_stored_by_the_normalized_address(
 ) -> None:
     fake = use(monkeypatch, FakeAccounts())
     client = "2001:db8:1:2:aaaa:bbbb:cccc:dddd"
-    signin.request_link(None, "rider@example.com", client, site_url=SITE)  # type: ignore[arg-type]
+    request_link(None, "rider@example.com", client, site_url=SITE)
     assert {c[-1] for c in fake.calls} == {"2001:db8:1:2::"}  # lock, count and insert agree

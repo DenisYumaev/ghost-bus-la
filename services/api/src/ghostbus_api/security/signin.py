@@ -21,6 +21,12 @@ MAX_LINKS_PER_ADDRESS = 10
 
 
 @dataclass(frozen=True, slots=True)
+class LinkIssued:
+    message: Message  # for the caller to send after the transaction commits
+    token_hash: bytes  # identifies the stored link, to withdraw it if the send fails
+
+
+@dataclass(frozen=True, slots=True)
 class SignedIn:
     user_id: uuid.UUID
     session_secret: str = field(repr=False)  # goes into the cookie; never logged
@@ -49,7 +55,7 @@ def limit_address(client_ip: str | None) -> str | None:
 
 def request_link(
     con: Connection, email: str, request_ip: str | None, *, site_url: str
-) -> Message | None:
+) -> LinkIssued | None:
     """Store a new single-use link for `email` and return the email to send, or None when a
     limit is reached. The caller answers the client identically either way (always 202), and
     this does the same work whether or not the email has an account: it never reads app.users.
@@ -65,7 +71,7 @@ def request_link(
     # The token is in the URL fragment: browsers don't send a fragment to any server, so it
     # stays out of access logs and Referer headers. The page reads it and POSTs it (ADR-010).
     link = f"{site_url}/auth/verify#token={token.secret}"
-    return Message(
+    message = Message(
         to=email,
         subject="Your sign-in link for LA Bus Reliability",
         text=(
@@ -76,6 +82,14 @@ def request_link(
             "LA Bus Reliability is not affiliated with LA Metro.\n"
         ),
     )
+    return LinkIssued(message=message, token_hash=token.hash)
+
+
+def withdraw_link(con: Connection, token_hash: bytes) -> None:
+    """Remove a link whose email could not be sent. Nobody holds its token, and left in place
+    it would count toward the hourly limit: three failed sends would turn the rider's next
+    try into a 202 that sends nothing."""
+    accounts.delete_link(con, token_hash)
 
 
 def verify(con: Connection, token: str) -> SignedIn | None:
