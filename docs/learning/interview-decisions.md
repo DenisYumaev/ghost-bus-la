@@ -429,10 +429,11 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 ### 15ah. The coverage floor is measured where every test can run
 
 - **Decision:** the 85% floor is enforced by the CI job that has Postgres and runs every test. The offline job prints coverage and doesn't gate on it.
-- **Why:** repository code (the SQL) is reached only by tests that need a real database, and those are skipped offline. Offline coverage was 85.33% against an 85% floor; with Postgres the same suite covers 96.34%. The offline number measured which tests could run, not how well the code is tested, and the next repository-heavy PR would have failed CI for no real reason.
+- **Why:** repository code (the SQL) is reached only by tests that need a real database, and those are skipped offline. Offline coverage was 85.33% against an 85% floor; with Postgres, and so nothing skipped, the suite covers 96.34%. The offline number measured which tests could run, not how well the code is tested, and the next repository-heavy PR would have failed CI for no real reason.
 - **Rejected:** combining coverage files from two jobs (artifact plumbing and a third job, to save about 90 seconds of duplicated tests); lowering the floor (hides real drops); `# pragma: no cover` on repositories (lies about the code that most needs tests); mocking the database in offline tests (tests the mock, not the SQL).
 - **Cost:** the offline tests run twice in CI, once in each job. A drop in coverage is now only caught by the job that needs Docker, so locally it takes `make test-integration` to see the gated number.
-- **Record:** `Makefile` (`test`, `test-integration`); infra spec section 5; quiz 057.
+- **Guard on the gate:** in the gated run a skipped test is a failure (root `conftest.py`). The suite sits 11 points above the floor, so without that a whole block of database tests could start skipping and the gate would still pass.
+- **Record:** `Makefile` (`test`, `test-integration`); `conftest.py`; infra spec section 5; quiz 057. Numbers are from both targets run on 2026-12-04 (PR #69's description has the pytest summaries).
 
 ### 16. Ingest every line; scope the headline numbers
 

@@ -22,7 +22,7 @@ It runs the offline tests and prints a coverage table with the lines no test rea
 
 </details>
 
-## 2. Offline coverage was 85.33% and with Postgres it is 96.34%. Same code, same tests. Where does the difference come from?
+## 2. Offline coverage was 85.33% and with Postgres it is 96.34%. Same code, same test files. Where does the difference come from?
 
 **Your answer:**
 
