@@ -55,7 +55,7 @@ Already decided in `docs/SPEC.md` section 5, which holds the one-line why and th
 | 005 | Likely-missing detector: micro-batch baseline first, streaming only on evidence | M5–M6 |
 | 020 | Dataset on Hugging Face and GitHub Releases, not a public bucket | M6 |
 
-New decisions that come up during the build take the next free number after 030.
+New decisions that come up during the build take the next free number after 032.
 
 ## Template
 

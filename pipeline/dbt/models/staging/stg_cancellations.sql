@@ -15,8 +15,8 @@
 --   canceled, advance notice runs from the second: the first was retracted.
 -- - first_ever_canceled_at: first fetch with any CANCELED report, chosen or not.
 -- - reinstated_at: first fetch after the last CANCELED one whose state is SCHEDULED; NULL if
---   none. Whether that withdraws the cancellation depends on the scheduled start (alerts
---   spec: only while it's still ahead), applied in int_trip_observations.
+--   none. Whether that withdraws the cancellation depends on the scheduled start
+--   (ADR-031: only while it's still ahead), applied in int_trip_observations.
 -- - last_seen_at / n_snapshots: fetches whose state was CANCELED. Not "still canceled at":
 --   use reinstated_at for that.
 -- Only SCHEDULED ends an episode; other relationships (ADDED, DELETED, ...) don't occur in

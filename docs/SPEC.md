@@ -298,8 +298,8 @@ ADR-001 and ADR-002 are written and accepted. Rows 003 onward are decisions alre
 | 016 | cron first, Airflow in M4 | Feel the need (retries, backfills) before adopting the tool | Airflow from day one; Dagster (fewer postings name it) | |
 | 017 | Web on Vercel, API on the VM, same parent domain | Free hosting and previews for the frontend; same-site cookies | Everything on the VM | |
 | 018 | Email through a transactional provider behind an adapter | Deliverability is a product feature | Running a mail server | Second provider as failover |
-| 031 | An announced cancellation is withdrawn only by a return to `SCHEDULED` before the scheduled start; absence from the stream is not a withdrawal | In 15 service dates no cancellation left the stream before its start, so absence could only mean a feed gap, and a feed gap must not suppress a real alert | Also treating absence as withdrawal (the alerts spec's first wording) | |
-| 032 | Resend is the email provider, called over HTTPS with `httpx`; no SDK | Free at this volume, idempotency keys for alert retries, no approval wait | Amazon SES: a new account can only send to verified addresses until AWS reviews a request. Postmark: a third vendor to compare when the free plan here already covers the need | Paid plan at 100 emails a day; second provider as failover |
+| 031 | An announced cancellation is withdrawn only by a return to `SCHEDULED` before the scheduled start; absence from the stream is not a withdrawal | In 15 service dates absence never preceded a withdrawal, and a feed gap must not suppress a real alert. A withdrawal is reversible: 11 of 145 returns to `SCHEDULED` were canceled again | Also treating absence as withdrawal (the alerts spec's first wording) | |
+| 032 | Resend is the email provider, called over HTTPS with `httpx`; no SDK | Free at this volume, idempotency keys for alert retries, no approval wait | Amazon SES: a new account can only send to verified addresses until AWS reviews a request. Postmark: a third vendor to compare when the free plan here already covers the need | Paid plan from about 50 emails a day; second provider as failover |
 | 019 | No staging environment; preview deploys for web, feature flags and a compose-based smoke test for backend | Cost; one engineer | Full staging stack | Staging VM |
 | 020 | Dataset published on Hugging Face and GitHub Releases, not a public S3 bucket | No egress bill surprises; discoverable | Public S3 bucket | |
 | 021 | Realtime source: snapshots cut from the Metro API WebSocket; announced cancellations read from trip updates. Supersedes ADR-001 decisions 1 and 3 | The probe found the REST realtime endpoints empty and the canceled-service API dead since 2022; the WebSocket is live and needs no key | Waiting for a Swiftly key before archiving: loses days of history | Swiftly GTFS-realtime as a second source |
@@ -483,7 +483,7 @@ Settled since:
 
 | Question | Answer | Record |
 | --- | --- | --- |
-| When is an announced cancellation withdrawn? | Only when the feed shows the trip `SCHEDULED` again before its scheduled start. Leaving the stream doesn't count (owner, 2026-12-04) | ADR-031; `docs/research/cancellation-withdrawals.md` |
+| When is an announced cancellation withdrawn? | Only when the feed shows the trip `SCHEDULED` again before its scheduled start. Leaving the stream doesn't count (owner, 2026-12-04). A second cancellation reopens the event | ADR-031; `docs/research/cancellation-withdrawals.md` |
 | Which email provider, and its free-tier limits and idempotency-key support? | Resend. Free plan: 100 emails a day (UTC day) and 3,000 a month; `Idempotency-Key` header, kept 24 hours (owner, 2026-12-04; limits read from Resend's docs the same day) | ADR-032 |
 | The 120 KB JavaScript budget vs about 177 KB of Next.js runtime | Budget raised to 180 KB (owner, 2026-12-04) | Web spec section 7 |
 

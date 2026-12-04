@@ -21,7 +21,7 @@
 --   inside the window. A CANCELED report is not an observation. seen_in_window also counts
 --   the 30 minutes before the start (a bus waiting at the first stop).
 -- - rt_canceled: marked CANCELED and not reinstated before the scheduled start (pipeline
---   spec section 8; the alerts spec also withdraws on leaving the stream, an open question).
+--   spec section 6.2; ADR-031: only a return to SCHEDULED withdraws, never absence).
 with scheduled as (
     select
         service_date, schedule_version, trip_id, line, route_id, direction_id, block_id,

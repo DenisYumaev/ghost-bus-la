@@ -36,7 +36,7 @@ It sorts each cancellation by how it ended. A `CASE` takes the first branch that
 <details>
 <summary>Model answer</summary>
 
-Because of what each mistake costs, and what the data shows. Withdrawing an event suppresses its alert, so a wrong withdrawal is a real cancellation the rider never hears about. Metro restates every cancellation at every fetch, so if one is missing the likeliest cause is on our side: a dropped connection or a partial snapshot. In 15 service dates, no cancellation went quiet before departure without being scheduled again, so the rule would only ever have fired on feed gaps. A return to `SCHEDULED` is an explicit statement, and all 134 such trips ran.
+Because of what each mistake costs, and what the data shows. Withdrawing an event suppresses its alert, so a wrong withdrawal is a real cancellation the rider never hears about. Metro restates every cancellation at every fetch, so if one is missing the likeliest cause is on our side: a dropped connection or a partial snapshot. In 15 service dates, no cancellation went permanently quiet before departure without being scheduled again, so the rule would never have fired for a real withdrawal. A return to `SCHEDULED` is an explicit statement: 134 of 145 such returns stuck, and all 134 trips ran. The other 11 were canceled again, which is why a withdrawal is reversible: a second `CANCELED` clears `withdrawn_at` and revives the suppressed alert.
 
 </details>
 
@@ -62,7 +62,7 @@ The same trip would be told two ways. Under the old alerts wording, a trip that 
 <details>
 <summary>Model answer</summary>
 
-It closes one remaining window. The worker marks a row `sending`, commits, calls Resend, then marks it `sent`. If the worker dies after Resend accepted the email but before `sent` is written, the sweeper puts the row back and it is sent again. Our database can't know the first send succeeded. With the outbox row's `dedupe_key` as the idempotency key, Resend recognises the retry and returns the first result without sending a second email. Keys last 24 hours, and an alert is dropped as too late minutes after departure, so no retry happens after its key has expired.
+It closes one remaining window. The worker marks a row `sending`, commits, calls Resend, then marks it `sent`. If the worker dies after Resend accepted the email but before `sent` is written, the sweeper puts the row back and it is sent again. Our database can't know the first send succeeded. With the outbox row's `dedupe_key` as the idempotency key, Resend recognises the retry and returns the first result without sending a second email. Keys last 24 hours, and the retry schedule gives up after about 80 minutes, so no retry happens after its key has expired. The email is rendered once and stored, because Resend rejects the same key with a different body (a 409).
 
 </details>
 
@@ -75,6 +75,6 @@ It closes one remaining window. The worker marks a row `sending`, commits, calls
 <details>
 <summary>Model answer</summary>
 
-Sending an email is one JSON POST. The SDK would be a new dependency inside the API's request path for that one call, and the project's rule is that anything outside the stack list needs a measured reason. `httpx` is already there, and its transport can be replaced in tests, so no test can reach the network. The limit that matters is 100 emails a day for the whole account, counted per recipient on a UTC day. That is plenty for sign-in links and a few riders, and not enough for a bad service day once many riders have commutes. Going over returns a 429, which is treated as a failed send and raises an ops alert, so it is seen instead of silently dropping alerts.
+Sending an email is one JSON POST. The SDK would be a new dependency inside the API's request path for that one call, and the project's rule is that anything outside the stack list needs a measured reason. `httpx` is already there, and its transport can be replaced in tests, so no test can reach the network. The limit that matters is 100 emails a day for the whole account, counted per recipient on a UTC day. That is plenty for building and the first riders, and not enough for the launch-week target of 100 riders, since sign-in links count too. Going over returns a 429, which is treated as a failed send and raises an ops alert, so it is seen instead of silently dropping alerts.
 
 </details>
