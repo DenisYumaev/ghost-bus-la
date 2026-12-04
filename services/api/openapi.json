@@ -764,6 +764,61 @@
         "title": "LineReliability",
         "type": "object"
       },
+      "LinkRequest": {
+        "examples": [
+          {
+            "email": "rider@example.com"
+          }
+        ],
+        "properties": {
+          "email": {
+            "description": "Where to send the sign-in link.",
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "LinkRequest",
+        "type": "object"
+      },
+      "LinkRequested": {
+        "examples": [
+          {
+            "detail": "If that address can receive email, a sign-in link is on its way."
+          }
+        ],
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "LinkRequested",
+        "type": "object"
+      },
+      "Me": {
+        "examples": [
+          {
+            "email": "rider@example.com"
+          }
+        ],
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "Method": {
         "examples": [
           {
@@ -1813,6 +1868,26 @@
         "title": "TripOutcomes",
         "type": "object"
       },
+      "VerifyRequest": {
+        "examples": [
+          {
+            "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "properties": {
+          "token": {
+            "description": "The token from the emailed link's fragment.",
+            "maxLength": 128,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "VerifyRequest",
+        "type": "object"
+      },
       "WindowSummary": {
         "properties": {
           "data_through": {
@@ -1883,6 +1958,198 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/auth/logout": {
+      "post": {
+        "description": "Deletes the session on the server and clears the cookie. Answers 204 with or without a session, so it is safe to repeat.",
+        "operationId": "logout_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable, or the sign-in email could not be sent."
+          }
+        },
+        "summary": "End this session",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/v1/auth/magic-link": {
+      "post": {
+        "description": "Always answers 202 with the same body, whether or not the email has an account and whether or not a link was sent: at most 3 links an hour go to one email and 10 to one client address, and requests over a limit are answered the same way and send nothing. The link works once and expires after 15 minutes.",
+        "operationId": "request_link_v1_auth_magic_link_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkRequested"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The body is missing a field or the email can't be an address; `errors` lists each one."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable, or the sign-in email could not be sent."
+          }
+        },
+        "summary": "Email a sign-in link",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/v1/auth/verify": {
+      "post": {
+        "description": "The page the emailed link opens reads the token from the URL fragment and posts it here. On success the session cookie is set (HttpOnly, Secure, SameSite=Lax) and the account is created if this is the first sign-in. Only a POST signs anyone in: a mail scanner that fetches the link uses nothing up.",
+        "operationId": "verify_v1_auth_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The link was used, has expired, or was never issued. The answer doesn't say which."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The body is missing a field or the email can't be an address; `errors` lists each one."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable, or the sign-in email could not be sent."
+          }
+        },
+        "summary": "Trade a link's token for a session",
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/v1/cancellations/current": {
       "get": {
         "description": "Trips Metro's realtime feed marks canceled and hasn't shown as scheduled again, whose scheduled end is still ahead, as of `as_of`: the newest feed fetch the data covers, which can be up to about an hour old until M3. Filter with `line` (slug). Announced cancellations only: unplanned missed trips can't be known in advance.",
@@ -2646,6 +2913,111 @@
           }
         },
         "summary": "Weekly missed, announced and unplanned rates"
+      }
+    },
+    "/v1/me": {
+      "delete": {
+        "description": "Deletes the account and everything stored for it, at once and for good: every session on every device, and any unused sign-in links for its email.",
+        "operationId": "delete_me_v1_me_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable, or the sign-in email could not be sent."
+          }
+        },
+        "summary": "Delete the account",
+        "tags": [
+          "account"
+        ]
+      },
+      "get": {
+        "description": "The account behind the session cookie. Never cached.",
+        "operationId": "me_v1_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable, or the sign-in email could not be sent."
+          }
+        },
+        "summary": "The signed-in rider",
+        "tags": [
+          "account"
+        ]
       }
     },
     "/v1/meta/method": {

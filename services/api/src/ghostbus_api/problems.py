@@ -18,8 +18,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 log = logging.getLogger("ghostbus_api")
 REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 SLUGS = {
-    400: "bad-request", 404: "not-found", 405: "method-not-allowed", 422: "validation",
-    500: "internal", 503: "unavailable",
+    400: "bad-request", 401: "not-signed-in", 403: "forbidden", 404: "not-found",
+    405: "method-not-allowed", 422: "validation", 500: "internal", 503: "unavailable",
 }  # fmt: skip
 
 

@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+  "/v1/auth/logout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * End this session
+     * @description Deletes the session on the server and clears the cookie. Answers 204 with or without a session, so it is safe to repeat.
+     */
+    post: operations["logout_v1_auth_logout_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/auth/magic-link": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Email a sign-in link
+     * @description Always answers 202 with the same body, whether or not the email has an account and whether or not a link was sent: at most 3 links an hour go to one email and 10 to one client address, and requests over a limit are answered the same way and send nothing. The link works once and expires after 15 minutes.
+     */
+    post: operations["request_link_v1_auth_magic_link_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/auth/verify": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Trade a link's token for a session
+     * @description The page the emailed link opens reads the token from the URL fragment and posts it here. On success the session cookie is set (HttpOnly, Secure, SameSite=Lax) and the account is created if this is the first sign-in. Only a POST signs anyone in: a mail scanner that fetches the link uses nothing up.
+     */
+    post: operations["verify_v1_auth_verify_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/cancellations/current": {
     parameters: {
       query?: never;
@@ -119,6 +179,30 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/me": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The signed-in rider
+     * @description The account behind the session cookie. Never cached.
+     */
+    get: operations["me_v1_me_get"];
+    put?: never;
+    post?: never;
+    /**
+     * Delete the account
+     * @description Deletes the account and everything stored for it, at once and for good: every session on every device, and any unused sign-in links for its email.
+     */
+    delete: operations["delete_me_v1_me_delete"];
     options?: never;
     head?: never;
     patch?: never;
@@ -566,6 +650,39 @@ export interface components {
       window_start: string | null;
     };
     /**
+     * LinkRequest
+     * @example {
+     *       "email": "rider@example.com"
+     *     }
+     */
+    LinkRequest: {
+      /**
+       * Email
+       * @description Where to send the sign-in link.
+       */
+      email: string;
+    };
+    /**
+     * LinkRequested
+     * @example {
+     *       "detail": "If that address can receive email, a sign-in link is on its way."
+     *     }
+     */
+    LinkRequested: {
+      /** Detail */
+      detail: string;
+    };
+    /**
+     * Me
+     * @example {
+     *       "email": "rider@example.com"
+     *     }
+     */
+    Me: {
+      /** Email */
+      email: string;
+    };
+    /**
      * Method
      * @example {
      *       "data_as_of": "2026-12-01T17:40:12Z",
@@ -964,6 +1081,19 @@ export interface components {
       /** Trips */
       trips: components["schemas"]["TripOutcome"][];
     };
+    /**
+     * VerifyRequest
+     * @example {
+     *       "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+     *     }
+     */
+    VerifyRequest: {
+      /**
+       * Token
+       * @description The token from the emailed link's fragment.
+       */
+      token: string;
+    };
     /** WindowSummary */
     WindowSummary: {
       /** Data Through */
@@ -987,6 +1117,178 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  logout_v1_auth_logout_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable, or the sign-in email could not be sent. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  request_link_v1_auth_magic_link_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LinkRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LinkRequested"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The body is missing a field or the email can't be an address; `errors` lists each one. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable, or the sign-in email could not be sent. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  verify_v1_auth_verify_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VerifyRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The link was used, has expired, or was never issued. The answer doesn't say which. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The body is missing a field or the email can't be an address; `errors` lists each one. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable, or the sign-in email could not be sent. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
   current_cancellations_v1_cancellations_current_get: {
     parameters: {
       query?: {
@@ -1429,6 +1731,107 @@ export interface operations {
         };
       };
       /** @description The database is unreachable, or nothing has been published yet. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  me_v1_me_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Me"];
+        };
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable, or the sign-in email could not be sent. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  delete_me_v1_me_delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable, or the sign-in email could not be sent. */
       503: {
         headers: {
           [name: string]: unknown;
