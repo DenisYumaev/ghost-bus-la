@@ -69,8 +69,8 @@ On every pull request, in parallel:
 
 | Job | Runs |
 | --- | --- |
-| `python` | `ruff check`, `ruff format --check`, `mypy` (strict on `ghostbus_core`, `api`, `detector`, `alerts`), `pytest` with coverage (fail under 85% on those packages) |
-| `integration` | Compose test stack with Postgres; API, detector, and worker integration tests; migration tests |
+| `python` | `ruff check`, `ruff format --check`, `mypy` (strict on `ghostbus_core`, `api`, `detector`, `alerts`), the offline tests with coverage reported |
+| `integration` | Compose test stack with Postgres; every test, offline ones included, so coverage is measured once over the whole suite and fails under 85%. The offline run alone can't carry the floor: repository code is reached only by the Postgres tests (measured 2026-12-04: 85.33% offline, 96.34% with Postgres) |
 | `dbt` | `dbt build` against fixture Parquet, including dbt tests and unit tests |
 | `web` | ESLint, `tsc --noEmit`, Vitest, build; Playwright against the local stack; Lighthouse CI on the preview |
 | `contract` | Regenerate OpenAPI and the TypeScript client; fail on an uncommitted diff |

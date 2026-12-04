@@ -56,7 +56,7 @@ Use four on a one-page resume. For data engineering roles, lead with 4 and 5, th
 | `drills` | Chaos drills run with a written result | `docs/drills/` | ≥ 8 |
 | `lines` | Metro-operated lines with classified trips | `gold.fct_trip_outcomes` | All Metro-operated lines |
 | `api_p95_ms`, `rps` | From the committed k6 report | `docs/perf/` | ≤ 200 ms at 50 rps |
-| `coverage` | Line coverage of `services/` and `packages/` | CI coverage report | ≥ 85% |
+| `coverage` | Line and branch coverage of the five Python packages (`[tool.coverage.run]` in `pyproject.toml`), every test run with Postgres | The `integration` CI job's coverage report | ≥ 85% |
 | `cost` | Monthly AWS bill | Cost Explorer | ≤ $35 |
 | `snapshots` | Successful, non-duplicate snapshots archived | fetch log | Report actual |
 | `trips` | Rows in `fct_trip_outcomes` | gold | Report actual |

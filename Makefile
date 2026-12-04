@@ -13,15 +13,18 @@ install:  ## Install locked dev dependencies and the git hooks
 	uv sync --all-packages --locked
 	uv run pre-commit install
 
-test:  ## Run all offline tests with coverage
-	uv run pytest --cov --cov-report=term-missing
+# Coverage is printed here but not gated: the Postgres tests are skipped offline, and they are
+# the only tests that reach the repositories. The 85% floor (pyproject.toml) is enforced by
+# test-integration, which runs everything.
+test:  ## Run all offline tests; coverage is reported, not gated
+	uv run pytest --cov --cov-report=term-missing --cov-fail-under=0
 
 TEST_DATABASE_URL := postgresql+psycopg://ghostbus:ghostbus-test@127.0.0.1:54329/ghostbus_test
 
-test-integration:  ## Start Postgres in Docker (compose.test.yml), run the integration tests, stop it
+test-integration:  ## Start Postgres in Docker (compose.test.yml), run every test with it, enforce the coverage floor
 	trap 'docker compose -f compose.test.yml down' EXIT; \
 	  docker compose -f compose.test.yml up -d --wait && \
-	  GHOSTBUS_TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest -m integration
+	  GHOSTBUS_TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest --cov --cov-report=term-missing
 
 migrate:  ## Apply the Alembic migrations to $$GHOSTBUS_DATABASE_URL (never a URL on the command line)
 	@test -n "$$GHOSTBUS_DATABASE_URL" || (echo "set GHOSTBUS_DATABASE_URL" && exit 2)
