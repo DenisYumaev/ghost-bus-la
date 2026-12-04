@@ -405,6 +405,25 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **A risk accepted on purpose:** a link signs in whoever opens it, so an attacker can send someone a link to the attacker's own account. Binding links to the requesting browser would stop that and break "ask on the laptop, open on the phone".
 - **Record:** ADR-009, ADR-010, ADR-018; API spec sections 4.2, 5 and 6; `routers/auth.py`; `deps.py`; `tests/test_auth_endpoints.py`; quiz 055.
 
+### 15af. When a cancellation counts as withdrawn (M3; ADR-031)
+
+- **Decision:** an announced cancellation is withdrawn only when the feed shows the trip `SCHEDULED` again before its scheduled start. A trip that is just missing from a snapshot stays canceled until its scheduled end.
+- **Why:** withdrawing an event suppresses an alert, so a false withdrawal is an alert that vanishes. A return to `SCHEDULED` is Metro saying something; absence is Metro saying nothing, and the likely cause is a gap on our side.
+- **The evidence:** over service dates Nov 15–29, 134 cancellations were scheduled again before departure and every one of those trips ran. None left the stream before departure without being scheduled again (`docs/research/cancellation-withdrawals.md`).
+- **Why it was a real question:** the pipeline and the alerts spec had different rules. A rider could have had an alert suppressed for a trip the site counts as an announced cancellation. The fix was to pick one rule, with data, and make both sides share it.
+- **Rejected:** absence as a withdrawal (every feed gap suppresses alerts); absence after N snapshots (a threshold for an event never observed); never withdrawing (wrong advice for the 134).
+- **Record:** ADR-031; alerts spec section 3.3; `scripts/research_withdrawals.py`; quiz 056.
+
+### 15ag. Resend as the email provider, without its SDK (M3; ADR-032)
+
+- **Decision:** Resend sends sign-in links and alerts. The adapter is one `httpx` call to `POST /emails` behind the `Mailer` interface from ADR-018.
+- **Why Resend:** free at launch volume (100 emails a day, 3,000 a month), no approval wait before sending to real addresses, and an `Idempotency-Key` header.
+- **What the idempotency key adds to the outbox:** the outbox stops duplicates when our worker crashes before the provider answers. The key covers the last gap: the provider accepted the email and we never saw the reply. The retry sends the same key, and Resend returns the first result instead of sending again. Keys last 24 hours; an alert is dropped as too late minutes after departure, so a retry never outlives its key.
+- **Why no SDK:** it would be a new dependency in the API's request path for one JSON request, and `httpx` can be mocked at the transport in tests.
+- **The limit to be honest about:** 100 emails a day across the whole account. Fine for launch, not for a bad service day with many subscribers. Hitting the quota is a 429, which the worker treats as a failed send and which raises an ops alert.
+- **Rejected:** Amazon SES (new accounts send only to verified addresses until AWS approves a request); Postmark (not compared in depth, since the free plan here covers launch); running a mail server (ADR-018).
+- **Record:** ADR-032; ADR-018; alerts spec section 5; quiz 056.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

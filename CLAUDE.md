@@ -59,7 +59,7 @@ Every PR, per ADR-022: **brief → plan → build (tests first) → independent 
 
 ## Stack
 
-Python 3.12 · uv · ruff · mypy · pytest · Hypothesis · httpx · websockets · FastAPI · Pydantic v2 · SQLAlchemy 2 · psycopg 3 · Alembic · PostgreSQL 16 · DuckDB · dbt-duckdb · Airflow (from M4) · Next.js · TypeScript (strict) · Tailwind · Vitest · Playwright · Docker Compose · Caddy · Terraform · GitHub Actions · AWS (S3, EC2, SSM, IAM).
+Python 3.12 · uv · ruff · mypy · pytest · Hypothesis · httpx · websockets · FastAPI · Pydantic v2 · SQLAlchemy 2 · psycopg 3 · Alembic · PostgreSQL 16 · DuckDB · dbt-duckdb · Airflow (from M4) · Next.js · TypeScript (strict) · Tailwind · Vitest · Playwright · Docker Compose · Caddy · Terraform · GitHub Actions · AWS (S3, EC2, SSM, IAM) · Resend (email API over httpx, no SDK; ADR-032).
 
 Don't add a dependency, service, or tool outside this list without an ADR: new tools are adopted on evidence of a measured problem. Not in this plan: Redpanda or Kafka, code against Swiftly (a key is requested only as a fallback), Iceberg, Redis, Kubernetes, RDS, a staging stack, the Evidence or Streamlit dashboard.
 

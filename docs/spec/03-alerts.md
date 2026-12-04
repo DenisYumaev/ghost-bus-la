@@ -42,7 +42,7 @@ For each trip in the snapshot marked `CANCELED`:
 
 Then, for open events:
 
-4. If the trip is back to `SCHEDULED` in this snapshot, or has left the stream, and its scheduled start is still ahead, set `withdrawn_at` (the cancellation was pulled; P1 sends a "may be running again" follow-up).
+4. If the trip is back to `SCHEDULED` in this snapshot and its scheduled start is still ahead, set `withdrawn_at` (the cancellation was pulled; P1 sends a "may be running again" follow-up). A trip that is merely absent from a snapshot is not withdrawn: the event stays open until step 5 closes it (ADR-031). This is the same rule the pipeline uses for `rt_canceled` (pipeline spec section 8), so alerts and outcomes agree.
 5. If the trip's scheduled end has passed, close the event. Canceled entries stay in the stream for hours after the trip's time, so events close by time, never by absence.
 
 On its first run the detector sees cancellations that were announced before it started. It records them as events with `first_seen_at` set to that snapshot, and the `too_late` rule keeps stale ones from being sent.
@@ -122,7 +122,7 @@ Suppressed rows are kept. The share suppressed as `too_late` is a product metric
 ### 5.4 Sending
 
 - One provider behind an interface: `EmailProvider.send(message, idempotency_key) -> message_id`. Ship one real adapter and a file-writing adapter for local development and tests.
-- Pass `dedupe_key` as the provider's idempotency key if it supports one (`VERIFY`). If a worker crashes after the provider accepts the email but before the row is marked `sent`, the retry is then absorbed by the provider. If the provider has no such feature, the residual risk is one duplicate email in that narrow crash window; state it in the ADR.
+- Pass `dedupe_key` as the provider's idempotency key. Checked 2026-12-04: Resend takes an `Idempotency-Key` header and keeps keys for 24 hours (ADR-032). If a worker crashes after the provider accepts the email but before the row is marked `sent`, the retry is then absorbed by the provider.
 - Retry schedule for transient failures (timeouts, 429, 5xx): 15 s, 60 s, 4 min, 15 min, 1 h. Then `dead`.
 - Permanent failures (invalid address, hard bounce): `dead` at once, and pause the user's commutes after two hard bounces.
 

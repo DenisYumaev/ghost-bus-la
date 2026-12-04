@@ -298,6 +298,8 @@ ADR-001 and ADR-002 are written and accepted. Rows 003 onward are decisions alre
 | 016 | cron first, Airflow in M4 | Feel the need (retries, backfills) before adopting the tool | Airflow from day one; Dagster (fewer postings name it) | |
 | 017 | Web on Vercel, API on the VM, same parent domain | Free hosting and previews for the frontend; same-site cookies | Everything on the VM | |
 | 018 | Email through a transactional provider behind an adapter | Deliverability is a product feature | Running a mail server | Second provider as failover |
+| 031 | An announced cancellation is withdrawn only by a return to `SCHEDULED` before the scheduled start; absence from the stream is not a withdrawal | In 15 service dates no cancellation left the stream before its start, so absence could only mean a feed gap, and a feed gap must not suppress a real alert | Also treating absence as withdrawal (the alerts spec's first wording) | |
+| 032 | Resend is the email provider, called over HTTPS with `httpx`; no SDK | Free at this volume, idempotency keys for alert retries, no approval wait | Amazon SES: a new account can only send to verified addresses until AWS reviews a request. Postmark: a third vendor to compare when the free plan here already covers the need | Paid plan at 100 emails a day; second provider as failover |
 | 019 | No staging environment; preview deploys for web, feature flags and a compose-based smoke test for backend | Cost; one engineer | Full staging stack | Staging VM |
 | 020 | Dataset published on Hugging Face and GitHub Releases, not a public S3 bucket | No egress bill surprises; discoverable | Public S3 bucket | |
 | 021 | Realtime source: snapshots cut from the Metro API WebSocket; announced cancellations read from trip updates. Supersedes ADR-001 decisions 1 and 3 | The probe found the REST realtime endpoints empty and the canceled-service API dead since 2022; the WebSocket is live and needs no key | Waiting for a Swiftly key before archiving: loses days of history | Swiftly GTFS-realtime as a second source |
@@ -477,6 +479,14 @@ Settled by the probe on Nov 11 (`docs/research/day1-probe.md`):
 | When is the next service change? | Expected Dec 13 (`feed_end_date` is Dec 12) | Live test at the start of M5 |
 | Is there service-alert text? | No | The LLM alert-cause idea is dropped |
 
+Settled since:
+
+| Question | Answer | Record |
+| --- | --- | --- |
+| When is an announced cancellation withdrawn? | Only when the feed shows the trip `SCHEDULED` again before its scheduled start. Leaving the stream doesn't count (owner, 2026-12-04) | ADR-031; `docs/research/cancellation-withdrawals.md` |
+| Which email provider, and its free-tier limits and idempotency-key support? | Resend. Free plan: 100 emails a day (UTC day) and 3,000 a month; `Idempotency-Key` header, kept 24 hours (owner, 2026-12-04; limits read from Resend's docs the same day) | ADR-032 |
+| The 120 KB JavaScript budget vs about 177 KB of Next.js runtime | Budget raised to 180 KB (owner, 2026-12-04) | Web spec section 7 |
+
 Still open:
 
 | Question | Why it matters | Settle by |
@@ -488,12 +498,9 @@ Still open:
 | What does Metro's monthly report count, and are past months available? | Reconciliation | M4 |
 | Metro's terms for the API and for publishing derived data | Dataset release | M0 |
 | Is "My Canceled Bus" still live anywhere? | Differentiation | M1 |
-| Email provider free-tier limits and idempotency-key support | Alert delivery | M3 |
 | If Metro republishes an older schedule's exact bytes, should it be in force again? Today a hash is dated from its earliest sighting, so a revert isn't detected (the fetch log does record the re-sighting as `duplicate`) | Exact matching fails if a bad publish is reverted | Watch around the Dec 13 service change; ADR if it happens |
 | If a fetch-log hour is lost for good (VM disk lost before the hour uploaded), a stored ZIP has no `written` line and `make gtfs-versions` stops. Fall back to S3 `LastModified` (an upper bound on the fetch time) with a flag? | Recovery from a rare loss without guessing silently | Decide if it ever happens; ADR then |
 | Moving the pipeline onto the VM: the dbt build as built rebuilds one DuckDB file (2.6 GB for two service dates, growing daily; decoded inputs about 330 MB per UTC day) and the bootstrap peaked at 4.2 GB on the laptop. Measured again on 2026-12-01 for 15 service dates on the laptop: 8.7 GB file, 5.5 GB of decoded input, 189 s to build, and the trip-updates grain test ran out of memory at the profile's 4 GB limit (it passed at 16 GB with 11.5 GB resident). The 30 GB, 3.8 GB VM can't hold the 28- or 90-day windows that way. Pipeline spec section 6 planned Parquet partitions per service date, rebuilt only when they change | Until it moves, the laptop builds and `make publish-vm` publishes when run (manually, aimed at daily), so M2's 15-minute freshness isn't met. Meanwhile `/readyz` reports stale most of the time (the deploy gate accepts that), and current cancellations aren't published (they need the open-day build, ADR-029) | Decide before M4: incremental partitions as the spec planned (an ADR), and measure memory on the VM |
-| Web spec section 7 caps public-page JavaScript at 120 KB gzip, but the Next.js 16 App Router runtime alone is about 177 KB (measured 2026-11-19, PR #54) | The M5 Lighthouse gate would fail on framework code, not ours | Owner, before M5: raise the budget to what the framework costs (about 180 KB), or keep 120 KB and change the stack (an ADR) |
-| When is an announced cancellation withdrawn? Pipeline spec section 8 counts a return to SCHEDULED before the start; the alerts spec also counts the trip leaving the stream before its start. The two must agree, or alerts and outcomes will disagree | Announced counts vs alert behavior | Owner decision before M3 (the detector) |
 | How should a trip seen only through trip updates (a vehicle assigned, no positions) be classified? It has no position-based coverage | 105 trips on Nov 15 (`docs/research/observations.md`) | ADR in the outcomes PR |
 | How does Metro publish around a service change: does the single ZIP switch to the future schedule early, and can it switch back or postpone? Versions are ordered by `valid_from`, so a postponed change still takes effect on its original date | Version in force for each service date | Dec 13 service change |
 
