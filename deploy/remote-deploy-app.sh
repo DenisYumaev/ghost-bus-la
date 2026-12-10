@@ -63,21 +63,27 @@ secret() {
 # such parameter. Any other failure (no permission, no network) fails the deploy: an outage
 # must not quietly turn sign-in off.
 optional_parameter() {
-  local value errors
-  errors=$(mktemp)
+  local value reason
   if value=$(aws ssm get-parameter --region "$REGION" --with-decryption --name "$1" \
-    --query Parameter.Value --output text 2>"$errors"); then
-    rm -f "$errors"
+    --query Parameter.Value --output text 2>/dev/null); then
     printf '%s' "$value"
-  elif grep -q ParameterNotFound "$errors"; then
-    rm -f "$errors"
-  else
-    # The error's code only (for example AccessDeniedException): this log is public, and the
-    # full message can carry ARNs.
-    echo "could not read $1 from SSM $(grep -o '([A-Za-z]*)' "$errors" | head -1)" >&2
-    rm -f "$errors"
-    return 1
+    return 0
   fi
+  # It failed: ask once more for the reason, with stderr through a pipe and stdout discarded.
+  # A pipe, not a file: the snap build of the AWS CLI on the VM writes no error text when its
+  # stderr is a regular file (seen 2026-12-10), which made a missing key look like an outage.
+  # The same request (decryption included, so it fails for the same reasons); only the
+  # parameter's name is asked for, and it is discarded.
+  reason=$(aws ssm get-parameter --region "$REGION" --with-decryption --name "$1" \
+    --query Parameter.Name --output text 2>&1 >/dev/null) || true
+  case "$reason" in
+    *ParameterNotFound*) return 0 ;;
+  esac
+  # The error's code only (for example AccessDeniedException): this log is public, and the
+  # full message can carry ARNs.
+  reason=$(printf '%s' "$reason" | grep -o '([A-Za-z]*)' | head -1)
+  echo "could not read $1 from SSM ${reason:-(no error code; if the second read succeeded, run the deploy again)}" >&2
+  return 1
 }
 
 # Email (ADR-032): the Resend API key and the From header, both under /ghost-bus-la/mail/.

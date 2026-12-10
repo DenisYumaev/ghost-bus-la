@@ -33,7 +33,11 @@ exit 0
 # The database passwords always exist. The two mail parameters follow MAIL: unset means SSM
 # has neither (ParameterNotFound, as the real CLI reports it), "both" or "key-only" set them,
 # "denied" is any other failure. MAIL_FROM overrides the From value.
+# Like the snap build of the AWS CLI on the VM (2.35.21, checked 2026-12-10), it prints its error
+# only when stderr is a pipe or inherited: redirected to a regular file, the message is lost.
+# The first deploy with mail settings failed on exactly that.
 FAKE_AWS = r"""#!/usr/bin/env bash
+[ -f /dev/fd/2 ] && exec 2>/dev/null
 name=""
 while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
 not_found() {
@@ -42,6 +46,11 @@ not_found() {
 }
 case "$name" in
   /ghost-bus-la/mail/resend-api-key)
+    if [ "${MAIL:-}" = flaky ]; then
+      # Fails once with no error text, then answers: a transient failure on the first read.
+      [ -e "$CALLS.flaky" ] && { echo "re_M41lK3y_value"; exit 0; }
+      : > "$CALLS.flaky"; exit 254
+    fi
     case "${MAIL:-}" in
       both|key-only|from-denied) echo "${FAKE_MAIL_KEY:-re_M41lK3y_value}" ;;
       denied) echo "An error occurred (AccessDeniedException)" >&2; exit 254 ;;
@@ -282,3 +291,34 @@ def test_a_rollback_keeps_the_mail_settings(tmp_path: Path) -> None:
     assert values["MAIL_FROM"] == "'LA Bus Reliability <signin@mail.example.test>'"
     # Rewritten, not appended to: one line per variable.
     assert len(values) == len((tmp_path / "app/.env").read_text().splitlines())
+
+
+def test_a_read_that_fails_without_a_reason_stops_the_deploy(tmp_path: Path) -> None:
+    # The first read failed and the second gave no error: there is no evidence the parameter is
+    # absent, so the deploy must not carry on as if sign-in were simply off.
+    result = run(tmp_path, MAIL="flaky")
+    assert result.returncode == 1
+    assert (
+        "could not read /ghost-bus-la/mail/resend-api-key from SSM (no error code" in result.stdout
+    )
+    assert "re_M41lK3y" not in result.stdout + result.stderr
+    assert not calls(tmp_path, "pull")
+
+
+def test_the_fake_aws_loses_its_error_when_stderr_is_a_file(tmp_path: Path) -> None:
+    # Guards the fake itself: if it stopped behaving like the VM's CLI, the tests above would
+    # pass against a script that fails in production.
+    run(tmp_path)  # writes the fake into tmp_path/bin
+    lost = tmp_path / "lost"
+    with lost.open("w") as stderr:
+        result = subprocess.run(  # noqa: S603 - the fake written above
+            [str(tmp_path / "bin/aws"), "--name", "/ghost-bus-la/mail/from"],
+            stderr=stderr, stdout=subprocess.PIPE, text=True, check=False,
+        )  # fmt: skip
+    assert result.returncode == 254
+    assert lost.read_text() == ""
+    piped = subprocess.run(  # noqa: S603 - the fake written above
+        [str(tmp_path / "bin/aws"), "--name", "/ghost-bus-la/mail/from"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert "ParameterNotFound" in piped.stderr

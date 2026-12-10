@@ -55,7 +55,7 @@ describe("Account", () => {
     expect(call).toHaveBeenLastCalledWith(API, "POST", "/v1/auth/logout");
     const notice = screen.getByRole("status");
     expect(notice.textContent).toBe("You're signed out.");
-    expect(document.activeElement).toBe(notice);
+    await waitFor(() => expect(document.activeElement).toBe(notice));
   });
 
   it("stays signed in and says so when signing out fails", async () => {
@@ -78,13 +78,13 @@ describe("Account", () => {
     expect(call).toHaveBeenCalledTimes(1); // only the GET so far
     const warning = screen.getByText(/This deletes your account/);
     // The button that was focused is gone: focus moves to the warning, so it is read out.
-    expect(document.activeElement?.contains(warning)).toBe(true);
+    await waitFor(() => expect(document.activeElement?.contains(warning)).toBe(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
 
     const notice = await screen.findByRole("status");
     expect(notice.textContent).toBe("Your account has been deleted.");
-    expect(document.activeElement).toBe(notice);
+    await waitFor(() => expect(document.activeElement).toBe(notice));
     expect(call).toHaveBeenLastCalledWith(API, "DELETE", "/v1/me");
     expect(screen.queryByText(/Signed in as/)).toBeNull();
   });
@@ -98,7 +98,11 @@ describe("Account", () => {
 
     await waitFor(() => expect(screen.queryByText(/This deletes your account/)).toBeNull());
     expect(call).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete my account" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Delete my account" }),
+      ),
+    );
   });
 
   it("treats a 401 on deletion as already signed out, and doesn't claim a deletion", async () => {
