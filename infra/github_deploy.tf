@@ -6,9 +6,9 @@
 # The start of the token's subject for this repository, exactly as GitHub reports it:
 #   gh api repos/DenisYumaev/ghost-bus-la/actions/oidc/customization/sub --jq .sub_claim_prefix
 # This repository uses GitHub's immutable subject format, owner@owner-id/name@repository-id.
-# The numeric IDs never change and are never reused, so an account that later took over the
-# name "DenisYumaev" could not produce this subject. A rename or transfer changes the name
-# part: deploys are then refused until this value is updated (runbook).
+# GitHub documents the ID-based subject as stable, so an account that later took over the
+# name "DenisYumaev" would carry other IDs and could not produce this subject. A rename or
+# transfer changes the subject: deploys are then refused until this value is updated (runbook).
 variable "github_sub_claim_prefix" {
   description = "Prefix of the OIDC subject for the repository allowed to deploy, as GitHub's API reports it. Case-sensitive."
   type        = string
