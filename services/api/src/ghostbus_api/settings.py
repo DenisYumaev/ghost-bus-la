@@ -1,7 +1,7 @@
 """Settings from the environment (never from files in the repo; hard rule 9)."""
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,11 @@ class Settings:
     cookie_domain: str | None = None
     # Development only: sign-in emails are appended to a file in this directory (FileMailer).
     mail_dir: str | None = None
+    # Production email (ADR-032): Resend's API key, kept out of the repr, and the From header,
+    # for example "LA Bus Reliability <signin@mail.labusreliability.com>". The key selects the
+    # mailer and then needs the sender; a sender with no key is ignored (no mailer).
+    resend_api_key: str | None = field(default=None, repr=False)
+    mail_from: str | None = None
 
     @property
     def origins(self) -> tuple[str, ...]:
@@ -43,4 +48,7 @@ def from_env() -> Settings:
         allowed_origins=tuple(o.strip().rstrip("/") for o in listed if o.strip()),
         cookie_domain=os.environ.get("GHOSTBUS_COOKIE_DOMAIN") or None,
         mail_dir=os.environ.get("GHOSTBUS_MAIL_DIR") or None,
+        # Stripped: a pasted key often ends in a newline, which would fail every send.
+        resend_api_key=os.environ.get("GHOSTBUS_RESEND_API_KEY", "").strip() or None,
+        mail_from=os.environ.get("GHOSTBUS_MAIL_FROM", "").strip() or None,
     )

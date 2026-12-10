@@ -21,6 +21,7 @@ from ghostbus_api.deps import (
     session_hash,
     trusted_origin,
 )
+from ghostbus_api.mail import MailError, MailPermanentError, MailQuotaError
 from ghostbus_api.problems import Problem, ProblemDocument
 from ghostbus_api.repos import accounts
 from ghostbus_api.schemas.auth import LinkRequest, LinkRequested, Me, VerifyRequest
@@ -101,10 +102,18 @@ def request_link(request: Request, body: LinkRequest) -> Response:
         try:
             state.mailer.send(issued.message)
         except Exception as error:
-            # The class only: the message holds a working link and the rider's address.
-            log.warning(
-                "sign-in email not sent, request %s: %s",
-                request.state.request_id, type(error).__name__,
+            # The class only: the message holds a working link and the rider's address. A
+            # MailError adds the provider's status and error code, which carry neither.
+            reason = str(error) if isinstance(error, MailError) else type(error).__name__
+            # A used-up quota, or a key or sender the provider rejects (401, 403), fails every
+            # sign-in until someone acts: an error, not a warning (ADR-032 decision 6).
+            every_rider = isinstance(error, MailQuotaError) or (
+                isinstance(error, MailPermanentError) and error.status in (401, 403)
+            )
+            level = logging.ERROR if every_rider else logging.WARNING
+            log.log(
+                level, "sign-in email not sent, request %s: %s",
+                request.state.request_id, reason,
             )  # fmt: skip
             # The unsent link is removed, so failed sends don't use up the rider's hourly limit.
             with state.engine.begin() as con:
