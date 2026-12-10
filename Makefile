@@ -4,7 +4,7 @@
 # never an apply target (CLAUDE.md hard rule 8).
 
 .DEFAULT_GOAL := help
-.PHONY: help install test lint fmt hooks tf-test plan-bootstrap plan selftest-s3 deploy-ingest init-secrets deploy-app publish-vm gtfs-versions gtfs-load compact decode dbt-sync dbt test-integration migrate publish openapi web-check web-dev sql-drill sql-check sql-shell
+.PHONY: help install test lint fmt hooks tf-test plan-bootstrap plan selftest-s3 deploy-ingest init-secrets init-mail deploy-app publish-vm gtfs-versions gtfs-load compact decode dbt-sync dbt test-integration migrate publish openapi web-check web-dev sql-drill sql-check sql-shell
 
 help:  ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
@@ -75,6 +75,9 @@ selftest-s3:  ## Prove conditional writes and the no-overwrite policy on the rea
 
 init-secrets:  ## Create the database passwords in SSM once (never replaces, never prints)
 	uv run python scripts/init_secrets.py
+
+init-mail:  ## Store the Resend key (asked for, never shown) and the From header in SSM: make init-mail FROM='Name <a@b>'
+	@uv run python scripts/init_mail.py
 
 deploy-app:  ## Deploy Postgres, the API and Caddy to the VM over SSM: make deploy-app SHA=<full git sha on main>
 	@test -n "$(SHA)" || (echo "usage: make deploy-app SHA=<full git sha>" && exit 2)

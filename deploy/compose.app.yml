@@ -67,6 +67,10 @@ services:
       # The site answers on the apex and on www (both on Vercel). A browser's Origin header is
       # whichever one the rider is on, so sign-in must accept both and nothing else.
       GHOSTBUS_ALLOWED_ORIGINS: https://${SITE_DOMAIN},https://www.${SITE_DOMAIN}
+      # Email (ADR-032), read from SSM by the deploy. Empty until the key exists: the API
+      # then starts without a mailer and a sign-in request answers 503.
+      GHOSTBUS_RESEND_API_KEY: ${RESEND_API_KEY:-}
+      GHOSTBUS_MAIL_FROM: ${MAIL_FROM:-}
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
