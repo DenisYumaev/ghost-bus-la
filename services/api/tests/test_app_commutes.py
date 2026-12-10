@@ -6,7 +6,8 @@ from datetime import time
 from typing import Any
 
 import pytest
-from ghostbus_api.migrations import downgrade_to, downgrade_to_base, upgrade_to_head
+from alembic import command
+from ghostbus_api.migrations import _config, downgrade_to_base, upgrade_to_head
 from ghostbus_api.roles import set_passwords
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -56,11 +57,14 @@ def commute(user_id: str | None, **overrides: Any) -> dict[str, Any]:
     return row
 
 
-def refused(engine: Engine, sqlstate: str, **overrides: Any) -> None:
-    """The insert must fail for the named reason: another constraint doesn't count."""
+def refused(engine: Engine, sqlstate: str, constraint: str | None = None, **overrides: Any) -> None:
+    """The insert must fail for the named reason, and by the named constraint when one is
+    given: a row refused by a different rule doesn't count."""
     with pytest.raises(IntegrityError) as error, engine.begin() as con:
         con.execute(INSERT, commute(add_user(con)) | overrides)
     assert error.value.orig.sqlstate == sqlstate  # type: ignore[union-attr]
+    if constraint is not None:
+        assert error.value.orig.diag.constraint_name == constraint  # type: ignore[union-attr]
 
 
 def test_upgrade_adds_the_table_and_one_step_down_removes_only_it(
@@ -69,13 +73,23 @@ def test_upgrade_adds_the_table_and_one_step_down_removes_only_it(
     upgrade_to_head(database_url)
     upgrade_to_head(database_url)  # twice is a no-op
     assert "commute" in inspect(empty_db).get_table_names(schema="app")
-    indexes = {i["name"] for i in inspect(empty_db).get_indexes("commute", schema="app")}
-    assert "commute_match_idx" in indexes
+    with empty_db.connect() as con:
+        index = con.execute(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = 'commute_match_idx'")
+        ).scalar_one()
+    # On line and direction, and only for active commutes: the detector's lookup.
+    assert index.endswith("USING btree (line, direction_id) WHERE active")
+    checks = {c["name"] for c in inspect(empty_db).get_check_constraints("commute", schema="app")}
+    assert checks == {
+        "commute_label_length", "commute_line_present", "commute_stop_present",
+        "commute_direction", "commute_days_valid", "commute_days_ascending",
+        "commute_window_length", "commute_updated_after_created",
+    }  # fmt: skip
 
     # Expand-only, and its own undo: accounts survive a step back to 0003.
     with empty_db.begin() as con:
         add_user(con)
-    downgrade_to(database_url, "0003")
+    command.downgrade(_config(database_url), "0003")
     assert set(inspect(empty_db).get_table_names(schema="app")) == {
         "users", "magic_link", "session",
     }  # fmt: skip
@@ -99,33 +113,43 @@ def test_a_commute_as_the_api_spec_writes_it_is_stored(migrated: Engine) -> None
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("constraint", "bad"),
     [
-        {"direction_id": 2},
-        {"direction_id": -1},
-        {"line": ""},
-        {"line": "7" * 65},
-        {"stop_id": ""},
-        {"stop_id": "5" * 65},
-        {"label": "x" * 61},
-        # Days: Monday is 0 and Sunday is 6; at least one; each once, in order.
-        {"days_of_week": []},
-        {"days_of_week": [7]},
-        {"days_of_week": [-1, 0]},
-        {"days_of_week": [0, 0]},
-        {"days_of_week": [1, 0]},
-        {"days_of_week": [0, 1, 2, 3, 4, 5, 6, 6]},
-        {"days_of_week": [0, None]},
+        ("commute_direction", {"direction_id": 2}),
+        ("commute_direction", {"direction_id": -1}),
+        ("commute_line_present", {"line": ""}),
+        ("commute_line_present", {"line": "7" * 65}),
+        ("commute_stop_present", {"stop_id": ""}),
+        ("commute_stop_present", {"stop_id": "5" * 65}),
+        ("commute_label_length", {"label": "x" * 61}),
+        # Days: Monday is 0 and Sunday is 6; at least one, at most seven, no gaps of NULL.
+        ("commute_days_valid", {"days_of_week": []}),
+        ("commute_days_valid", {"days_of_week": [7]}),
+        ("commute_days_valid", {"days_of_week": [-1, 0]}),
+        ("commute_days_valid", {"days_of_week": [0, 1, 2, 3, 4, 5, 6, 6]}),
+        ("commute_days_valid", {"days_of_week": [0, None]}),
+        # Each day once, in order. One case per comparison in the constraint, so removing
+        # any one of the six lets a test fail.
+        ("commute_days_ascending", {"days_of_week": [0, 0]}),
+        ("commute_days_ascending", {"days_of_week": [1, 0]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 1]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 2, 2]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 2, 3, 3]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 2, 3, 4, 4]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 2, 3, 4, 5, 5]}),
+        ("commute_days_ascending", {"days_of_week": [0, 1, 2, 3, 4, 6, 5]}),
         # The window: at least 10 minutes, at most 4 hours, and it doesn't cross midnight.
-        {"window_start": time(8, 0), "window_end": time(8, 0)},
-        {"window_start": time(8, 0), "window_end": time(7, 0)},
-        {"window_start": time(23, 30), "window_end": time(0, 30)},
-        {"window_start": time(8, 0), "window_end": time(8, 9, 59)},
-        {"window_start": time(8, 0), "window_end": time(12, 0, 1)},
+        ("commute_window_length", {"window_start": time(8, 0), "window_end": time(8, 0)}),
+        ("commute_window_length", {"window_start": time(8, 0), "window_end": time(7, 0)}),
+        ("commute_window_length", {"window_start": time(23, 30), "window_end": time(0, 30)}),
+        ("commute_window_length", {"window_start": time(8, 0), "window_end": time(8, 9, 59)}),
+        ("commute_window_length", {"window_start": time(8, 0), "window_end": time(12, 0, 1)}),
     ],
 )
-def test_a_wrong_commute_cannot_be_stored(migrated: Engine, bad: dict[str, Any]) -> None:
-    refused(migrated, CHECK_VIOLATION, **bad)
+def test_a_wrong_commute_cannot_be_stored(
+    migrated: Engine, constraint: str, bad: dict[str, Any]
+) -> None:
+    refused(migrated, CHECK_VIOLATION, constraint, **bad)
 
 
 @pytest.mark.parametrize(
@@ -133,6 +157,7 @@ def test_a_wrong_commute_cannot_be_stored(migrated: Engine, bad: dict[str, Any])
     [
         {"label": ""},
         {"label": "x" * 60},
+        {"label": "é" * 60},  # the limit counts characters, not bytes
         {"direction_id": 1},
         {"days_of_week": [6]},
         {"days_of_week": [0, 1, 2, 3, 4, 5, 6]},
@@ -150,9 +175,12 @@ def test_boundary_commutes_are_accepted(migrated: Engine, good: dict[str, Any]) 
 
 @pytest.mark.parametrize(
     "missing",
-    ["user_id", "line", "direction_id", "stop_id", "days_of_week", "window_start", "window_end"],
-)
-def test_a_commute_has_no_optional_fields_but_its_label(migrated: Engine, missing: str) -> None:
+    [
+        "user_id", "label", "line", "direction_id", "stop_id", "days_of_week",
+        "window_start", "window_end",
+    ],
+)  # fmt: skip
+def test_no_column_of_a_commute_accepts_null(migrated: Engine, missing: str) -> None:
     refused(migrated, NOT_NULL_VIOLATION, **{missing: None})
 
 
@@ -163,6 +191,50 @@ def test_a_two_dimensional_days_array_is_refused(migrated: Engine) -> None:
                 "INSERT INTO app.commute (user_id, line, direction_id, stop_id, days_of_week,"
                 " window_start, window_end) VALUES (:u, '720', 0, '5397',"
                 " '{{0,1},{2,3}}'::smallint[], '07:15', '08:00')"
+            ),
+            {"u": add_user(con)},
+        )
+    assert error.value.orig.sqlstate == CHECK_VIOLATION  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "days",
+    [
+        # PostgreSQL arrays can start at any index. The ascending check reads elements 1 to 7,
+        # so without the lower-bound rule these would be compared as if they were empty.
+        "[0:1]={3,3}",
+        "[0:2]={5,1,2}",
+        "[5:6]={2,1}",
+        "[7:8]={3,3}",
+        "[2:8]={0,1,2,3,4,5,5}",
+        "[-5:-4]={6,0}",
+        "[2:3]={0,1}",
+    ],
+)
+def test_a_days_array_that_does_not_start_at_index_one_is_refused(
+    migrated: Engine, days: str
+) -> None:
+    with pytest.raises(IntegrityError) as error, migrated.begin() as con:
+        con.execute(
+            text(
+                "INSERT INTO app.commute (user_id, line, direction_id, stop_id, days_of_week,"
+                " window_start, window_end) VALUES (:u, '720', 0, '5397',"
+                " CAST(:d AS smallint[]), '07:15', '08:00')"
+            ),
+            {"u": add_user(con), "d": days},
+        )
+    assert error.value.orig.sqlstate == CHECK_VIOLATION  # type: ignore[union-attr]
+
+
+def test_a_window_cannot_end_at_twenty_four_hundred(migrated: Engine) -> None:
+    # PostgreSQL accepts time '24:00'; Python's datetime.time can't represent it, so a stored
+    # one would fail every read.
+    with pytest.raises(IntegrityError) as error, migrated.begin() as con:
+        con.execute(
+            text(
+                "INSERT INTO app.commute (user_id, line, direction_id, stop_id, days_of_week,"
+                " window_start, window_end) VALUES (:u, '720', 0, '5397',"
+                " '{0}'::smallint[], '20:00', '24:00')"
             ),
             {"u": add_user(con)},
         )
@@ -180,7 +252,12 @@ def test_the_same_stop_and_window_twice_is_refused_for_one_rider_only(migrated: 
         first, second = add_user(con, "a@example.com"), add_user(con, "b@example.com")
         con.execute(INSERT, commute(first))
         con.execute(INSERT, commute(second))  # another rider may have the same commute
-        con.execute(INSERT, commute(first, window_end=time(8, 30)))  # a different window is fine
+        # Changing any one part of the key makes it a different commute.
+        con.execute(INSERT, commute(first, window_end=time(8, 30)))
+        con.execute(INSERT, commute(first, window_start=time(7, 0)))
+        con.execute(INSERT, commute(first, line="754"))
+        con.execute(INSERT, commute(first, direction_id=1))
+        con.execute(INSERT, commute(first, stop_id="1234"))
     # Different days and label, same line, direction, stop and window: still the same commute
     # (API spec section 6). The rider edits the days of the existing one.
     again = commute(first, days_of_week=[5, 6], label="Weekend")

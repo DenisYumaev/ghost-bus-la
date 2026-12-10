@@ -77,6 +77,6 @@ Two requests arriving together can both count 9, both pass, and both insert: the
 <details>
 <summary>Model answer</summary>
 
-The unique key would have to include the days, and "different days" would have to mean "no day in common", or one cancellation would again alert twice. A plain unique key on the array only blocks identical arrays; `[0,1]` and `[1,2]` would both be allowed and overlap on Tuesday. Overlap is what an exclusion constraint expresses (`EXCLUDE USING gist (... days_of_week WITH &&)`), which needs an extension for the scalar columns. The simpler product answer is the current one: one commute per stop and window, and the rider edits its days.
+The unique key would have to include the days, and "different days" would have to mean "no day in common", or one cancellation would again alert twice. A plain unique key on the array only blocks identical arrays; `[0,1]` and `[1,2]` would both be allowed and overlap on Tuesday. Overlap is what an exclusion constraint expresses, but it can't be put on this table as it stands: exclusion needs a GiST index, core PostgreSQL has no GiST support for arrays, and the one extension that adds it (`intarray`) covers `integer[]`, not `smallint[]` (the scalar columns would need `btree_gist` as well). The plainer route is a child table with one row per commute and day and an ordinary unique key. The simpler product answer is the current one: one commute per stop and window, and the rider edits its days.
 
 </details>

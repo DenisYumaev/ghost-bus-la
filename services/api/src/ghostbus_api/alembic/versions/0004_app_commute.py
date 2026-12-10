@@ -13,18 +13,24 @@ Beyond the spec's DDL, the table carries the checks that make a wrong row imposs
 than merely untested, as 0003 did:
 - `days_of_week` is a one-dimensional array of 1 to 7 values from 0 (Monday) to 6 (Sunday),
   with no NULLs, strictly ascending. Ascending also means no day twice. A CHECK can't contain
-  a subquery, so "ascending" is written out as six comparisons; a comparison with a missing
-  element is NULL, which a CHECK accepts, so shorter arrays pass.
+  a subquery, so "ascending" is written out as six comparisons. Reading past the end of an
+  array gives NULL, so for a shorter array the later comparisons are NULL; `IS NOT FALSE`
+  turns that into "no objection". The comparisons address
+  elements 1 to 7, so the array must also start at index 1: PostgreSQL allows other lower
+  bounds ('[0:1]={3,3}'), and such an array would be compared as if it were empty.
 - the window is 10 minutes to 4 hours long and ends after it starts, so it can't cross
-  midnight (a rider who needs that saves two commutes; API spec section 4.3). The API
-  validates the same rule first, for a readable error; this is the backstop.
+  midnight (a rider who needs that saves two commutes; API spec section 4.3). The API will
+  validate the same rule first, for a readable error; this is the backstop. It also ends
+  before 24:00: PostgreSQL stores `time '24:00'`, but Python's `datetime.time` can't hold it,
+  so one such row would break every read of the table.
 - `line` and `stop_id` are non-empty and at most 64 characters, the label at most 60.
-  Whether the stop is really on that line and direction is checked by the API against the
-  schedule in force: the database holds no schedule table to reference.
+  Whether the stop is really on that line and direction is for the API to check against the
+  schedule in force. A foreign key can't do it: the serving tables that list stops are
+  replaced whole on every publish and are keyed by schedule version.
 - `updated_at` can't precede `created_at`.
 
 Not enforced here: at most 10 commutes per rider (API spec section 4.3). That is a count
-across rows, which a CHECK can't see; the repository enforces it under a lock.
+across rows, which a CHECK can't see; the repository will enforce it under a lock.
 
 The unique key is (user, line, direction, stop, window): the same stop and window twice is
 the same commute, whatever its days or label. It also serves "list this rider's commutes"
@@ -38,7 +44,7 @@ granted its read access by the migration that creates it.
 
 Revision ID: 0004
 Revises: 0003
-Create Date: 2026-12-10
+Create Date: 2026-12-09
 """
 
 from alembic import op
@@ -49,6 +55,10 @@ branch_labels = None
 depends_on = None
 
 UPGRADE = """
+-- The foreign key briefly locks app.users against writes. If a long transaction holds that
+-- table, fail the deploy after 5 seconds instead of queueing every sign-in behind this.
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE app.commute (
     id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id       uuid NOT NULL REFERENCES app.users ON DELETE CASCADE,
@@ -68,6 +78,7 @@ CREATE TABLE app.commute (
     CONSTRAINT commute_direction CHECK (direction_id IN (0, 1)),
     CONSTRAINT commute_days_valid CHECK (
         array_ndims(days_of_week) = 1
+        AND array_lower(days_of_week, 1) = 1
         AND cardinality(days_of_week) BETWEEN 1 AND 7
         AND array_position(days_of_week, NULL) IS NULL
         AND days_of_week <@ ARRAY[0, 1, 2, 3, 4, 5, 6]::smallint[]
@@ -82,6 +93,7 @@ CREATE TABLE app.commute (
     ),
     CONSTRAINT commute_window_length CHECK (
         window_end > window_start
+        AND window_end < time '24:00'
         AND window_end - window_start BETWEEN interval '10 minutes' AND interval '4 hours'
     ),
     CONSTRAINT commute_updated_after_created CHECK (updated_at >= created_at),
