@@ -8,7 +8,7 @@
 
 ```hcl
 StringEquals = {
-  "token.actions.githubusercontent.com:sub" = "repo:DenisYumaev/ghost-bus-la:ref:refs/heads/main"
+  "token.actions.githubusercontent.com:sub" = "repo:DenisYumaev@153458646/ghost-bus-la@1454848228:ref:refs/heads/main"
   "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
 }
 ```
@@ -20,7 +20,7 @@ StringEquals = {
 <details>
 <summary>Model answer</summary>
 
-It's the condition in the deploy role's trust policy. AWS hands out the role's credentials only to a GitHub token whose subject is exactly this repository's `main` branch and whose audience is AWS STS. A pull request, a fork, a tag, another branch or another repository has a different subject and is refused. `StringEquals` rather than `StringLike` means no wildcard can widen it.
+It's the condition in the deploy role's trust policy. AWS hands out the role's credentials only to a GitHub token whose subject is exactly this repository's `main` branch and whose audience is AWS STS. A pull request, a fork, a tag, another branch or another repository has a different subject and is refused. The numbers after each `@` are GitHub's permanent IDs for the account and the repository, so a different account that took over the name later would also be refused. `StringEquals` rather than `StringLike` means no wildcard can widen it.
 
 </details>
 
