@@ -76,6 +76,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#69](https://github.com/DenisYumaev/ghost-bus-la/pull/69) | Coverage floor measured over the whole suite, with Postgres | [ ] [057](quizzes/057-coverage-with-postgres.md) | [ ] | n/a | n/a |
 | [#70](https://github.com/DenisYumaev/ghost-bus-la/pull/70) | The advance-notice gate (ADR-033): alerts stay primary | [ ] [058](quizzes/058-advance-notice-gate.md) | [ ] | n/a | n/a |
 | [#72](https://github.com/DenisYumaev/ghost-bus-la/pull/72) | M3: the Resend email adapter (ADR-032) | [ ] [059](quizzes/059-resend-adapter.md) | [ ] | n/a | n/a |
+| [#74](https://github.com/DenisYumaev/ghost-bus-la/pull/74) | M3: web sign-in pages (`/account`, `/auth/verify`) | [ ] [060](quizzes/060-web-signin.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
