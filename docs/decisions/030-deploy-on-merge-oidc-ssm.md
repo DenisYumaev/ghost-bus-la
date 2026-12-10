@@ -1,6 +1,6 @@
 # ADR-030: A merge to main deploys the app through GitHub OIDC and SSM Run Command
 
-- **Status:** Proposed. The owner approved the apply and it was made on 2026-12-10 (UTC); accepted once a deploy run succeeds with the corrected subject (see Evidence)
+- **Status:** Accepted (2026-12-10: both applies made with the owner's approval; merges deployed `ef09628` and `6453028` with the corrected subject, runs 48491193085 and 48493413487; drill 4 confirmed the rollback)
 - **Date:** 2026-11-30
 - **Supersedes:** nothing. Fills in infra spec section 6 ("GitHub Actions assumes the deploy role through OIDC"), which named the mechanism without its trust rule, its permissions, or what happens when two deploys overlap.
 - **Evidence:**
