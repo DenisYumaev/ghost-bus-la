@@ -3,10 +3,21 @@
 # job runs for); AWS trades it for credentials that last one deploy. There is no access key to
 # store, leak, or rotate (hard rule 9).
 
-variable "github_repository" {
-  description = "owner/name of the repository allowed to deploy. Case-sensitive, as GitHub writes it in the token."
+# The start of the token's subject for this repository, exactly as GitHub reports it:
+#   gh api repos/DenisYumaev/ghost-bus-la/actions/oidc/customization/sub --jq .sub_claim_prefix
+# This repository uses GitHub's immutable subject format, owner@owner-id/name@repository-id.
+# GitHub documents the ID-based subject as stable, so an account that later took over the
+# name "DenisYumaev" would carry other IDs and could not produce this subject. A rename or
+# transfer changes the subject: deploys are then refused until this value is updated (runbook).
+variable "github_sub_claim_prefix" {
+  description = "Prefix of the OIDC subject for the repository allowed to deploy, as GitHub's API reports it. Case-sensitive."
   type        = string
-  default     = "DenisYumaev/ghost-bus-la"
+  default     = "repo:DenisYumaev@153458646/ghost-bus-la@1454848228"
+
+  validation {
+    condition     = can(regex("^repo:[^@/:*?]+@[0-9]+/[^@/:*?]+@[0-9]+$", var.github_sub_claim_prefix))
+    error_message = "Expected repo:<owner>@<owner id>/<name>@<repository id>, with no wildcard."
+  }
 }
 
 # One per AWS account: it tells IAM to accept tokens signed by GitHub. On its own it grants
@@ -32,7 +43,7 @@ resource "aws_iam_role" "github_deploy" {
         # Pull requests (including from forks), other branches, tags and other repositories
         # carry a different subject and are refused.
         StringEquals = {
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_repository}:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub" = "${var.github_sub_claim_prefix}:ref:refs/heads/main"
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
       }

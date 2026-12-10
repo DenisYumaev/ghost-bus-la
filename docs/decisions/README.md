@@ -36,6 +36,7 @@ Update this table in the same PR that adds or changes an ADR.
 | [030](030-deploy-on-merge-oidc-ssm.md) | A merge to main deploys the app through GitHub OIDC and SSM Run Command | Proposed | Fills in infra spec section 6: trust rule, permissions, one deploy at a time |
 | [031](031-withdrawn-means-scheduled-again.md) | An announced cancellation is withdrawn only when the feed shows the trip `SCHEDULED` again before its start; absence is not a withdrawal | Accepted | Settles SPEC section 10; changes alerts spec section 3.3 step 4 |
 | [032](032-resend-email-provider.md) | Resend is the email provider, called over HTTPS with `httpx` | Accepted | Fills in the provider ADR-018 left open; adds Resend to the stack |
+| [033](033-alerts-stay-primary-after-the-advance-notice-gate.md) | Announced-cancellation alerts stay the primary feature: the advance-notice gate passes (median 30.5 minutes), narrowly; no lead time promised in copy | Accepted | Closes the gate in SPEC section 2.6 and M1's last acceptance item |
 
 ## Planned
 
@@ -55,7 +56,7 @@ Already decided in `docs/SPEC.md` section 5, which holds the one-line why and th
 | 005 | Likely-missing detector: micro-batch baseline first, streaming only on evidence | M5–M6 |
 | 020 | Dataset on Hugging Face and GitHub Releases, not a public bucket | M6 |
 
-New decisions that come up during the build take the next free number after 032.
+New decisions that come up during the build take the next free number after 033.
 
 ## Template
 
