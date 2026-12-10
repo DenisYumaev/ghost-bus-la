@@ -33,7 +33,11 @@ exit 0
 # The database passwords always exist. The two mail parameters follow MAIL: unset means SSM
 # has neither (ParameterNotFound, as the real CLI reports it), "both" or "key-only" set them,
 # "denied" is any other failure. MAIL_FROM overrides the From value.
+# Like the snap build of the AWS CLI on the VM (2.35.21, checked 2026-12-10), it prints its error
+# only when stderr is a pipe or a terminal: redirected to a regular file, the message is lost.
+# The first deploy with mail settings failed on exactly that.
 FAKE_AWS = r"""#!/usr/bin/env bash
+[ -f /dev/fd/2 ] && exec 2>/dev/null
 name=""
 while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
 not_found() {
@@ -282,3 +286,22 @@ def test_a_rollback_keeps_the_mail_settings(tmp_path: Path) -> None:
     assert values["MAIL_FROM"] == "'LA Bus Reliability <signin@mail.example.test>'"
     # Rewritten, not appended to: one line per variable.
     assert len(values) == len((tmp_path / "app/.env").read_text().splitlines())
+
+
+def test_the_fake_aws_loses_its_error_when_stderr_is_a_file(tmp_path: Path) -> None:
+    # Guards the fake itself: if it stopped behaving like the VM's CLI, the tests above would
+    # pass against a script that fails in production.
+    run(tmp_path)  # writes the fake into tmp_path/bin
+    lost = tmp_path / "lost"
+    with lost.open("w") as stderr:
+        result = subprocess.run(  # noqa: S603 - the fake written above
+            [str(tmp_path / "bin/aws"), "--name", "/ghost-bus-la/mail/from"],
+            stderr=stderr, stdout=subprocess.PIPE, text=True, check=False,
+        )  # fmt: skip
+    assert result.returncode == 254
+    assert lost.read_text() == ""
+    piped = subprocess.run(  # noqa: S603 - the fake written above
+        [str(tmp_path / "bin/aws"), "--name", "/ghost-bus-la/mail/from"],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert "ParameterNotFound" in piped.stderr
