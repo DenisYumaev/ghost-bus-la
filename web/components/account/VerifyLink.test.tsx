@@ -116,7 +116,7 @@ describe("VerifyLink", () => {
     open(`#token=${TOKEN}`);
     render(<VerifyLink apiUrl={API} />);
     const alert = await screen.findByRole("alert");
-    expect(document.activeElement).toBe(alert);
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
 
   it("never renders the token", async () => {

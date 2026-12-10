@@ -72,14 +72,17 @@ optional_parameter() {
   # It failed: ask once more for the reason, with stderr through a pipe and stdout discarded.
   # A pipe, not a file: the snap build of the AWS CLI on the VM writes no error text when its
   # stderr is a regular file (seen 2026-12-10), which made a missing key look like an outage.
-  reason=$(aws ssm get-parameter --region "$REGION" --name "$1" \
+  # The same request (decryption included, so it fails for the same reasons); only the
+  # parameter's name is asked for, and it is discarded.
+  reason=$(aws ssm get-parameter --region "$REGION" --with-decryption --name "$1" \
     --query Parameter.Name --output text 2>&1 >/dev/null) || true
   case "$reason" in
     *ParameterNotFound*) return 0 ;;
   esac
   # The error's code only (for example AccessDeniedException): this log is public, and the
   # full message can carry ARNs.
-  echo "could not read $1 from SSM $(printf '%s' "$reason" | grep -o '([A-Za-z]*)' | head -1)" >&2
+  reason=$(printf '%s' "$reason" | grep -o '([A-Za-z]*)' | head -1)
+  echo "could not read $1 from SSM ${reason:-(no error code; if the second read succeeded, run the deploy again)}" >&2
   return 1
 }
 

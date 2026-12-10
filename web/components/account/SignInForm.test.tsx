@@ -31,7 +31,7 @@ describe("SignInForm", () => {
     const sent = screen.getByRole("status");
     expect(sent.textContent).toContain("15 minutes");
     // The form the rider was in is gone; focus lands on what replaced it.
-    expect(document.activeElement).toBe(sent);
+    await waitFor(() => expect(document.activeElement).toBe(sent));
   });
 
   it("does not call the API for an empty address", () => {
