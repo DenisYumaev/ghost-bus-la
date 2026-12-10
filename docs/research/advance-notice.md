@@ -16,8 +16,9 @@
 | Announced at least 10 minutes before | 408 (57.3%) |
 | Announced at least 30 minutes before | 360 (50.6%) |
 | Announced at least 60 minutes before | 303 (42.6%) |
+| Announced no later than 2 minutes after the start (an alert could still be sent at the first stop) | 62.4% |
 
-The distribution has two groups, not one hump: a late group announced after departure, and an early group spread evenly from 10 minutes to several hours ahead (12 to 26 trips in every 10-minute band up to two hours). The median falls in the thin part between them, so it moves a lot when the mix changes.
+The distribution has two groups, not one hump: a late group announced after departure, and an early group spread evenly from 10 minutes to several hours ahead (9 to 26 trips in every 10-minute band up to two hours). The median falls in the thin part between them, so it moves a lot when the mix changes.
 
 ## By outcome
 
@@ -40,7 +41,7 @@ The two groups are two kinds of event. A trip canceled outright (it never ran: `
 
 Day types come from the schedule (ADR-025), so Thanksgiving (Nov 26) counts as a Sunday.
 
-Days differ far more than day types do. Two dates hold half the cancellations: Nov 15 (247) and Nov 27 (112). Per-day medians, sorted: −21, −17, −15, −13, −12, −1, 3.5, 5.5, 32, 32, 70, 73, 92, 95.5, 104.5. **Eight of the 15 days had a median under 10 minutes**, and the median of the per-day medians is 5.5. On a quiet day most cancellations are the late kind; on a bad day Metro cancels many trips ahead of time, and those days dominate the pooled figure.
+Days differ far more than day types do. Two dates hold half the cancellations: Nov 15 (247) and Nov 27 (112). Per-day medians, sorted: −21, −17, −15, −13, −12, −1, 3.5, 5.5, 32, 32, 70, 73, 92, 95.5, 104.5. **Eight of the 15 days had a median under 10 minutes**, and the median of the per-day medians is 5.5. On most quiet days the cancellations are mainly the late kind (Nov 21 and Nov 28 are exceptions); on a bad day Metro cancels many trips ahead of time, and those days dominate the pooled figure.
 
 ## How sure the median is
 
@@ -51,31 +52,38 @@ Cancellations on one day share causes, so the 712 aren't independent. A cluster 
 | Pooled median notice, minutes | 30.5 | 3.0 to 56.0 |
 | Share announced at least 10 minutes ahead | 57.3% | 47.4% to 64.4% |
 
-5.8% of the draws had a median under 10 minutes. Fifteen days is few clusters, so the interval is itself rough.
+5.8% of the draws had a median under 10 minutes. Fifteen days is few clusters, so the interval is itself rough. Resampling single cancellations instead of whole days gives 20.0 to 44.0 for the median: tighter, and wrong, because it treats one bad day's cancellations as independent.
 
 ## At the rider's stop
 
-Alerts match on the departure time at the rider's stop, not the first stop (alerts spec section 4), and an alert is dropped as `too_late` once the time is more than 2 minutes past that departure (section 5.3). So this repeats the measurement for every stop of every announced trip: 49,453 trip-stop pairs.
+Alerts match on the departure time at the rider's stop, not the first stop (alerts spec section 4), and an alert is dropped as `too_late` once the time is more than 2 minutes past that departure (section 5.3). So this repeats the measurement for every stop of every announced trip except its last, where nobody boards: 48,741 trip-stop pairs.
 
 | Stops | Pairs | Median notice at the stop | An alert could still be sent | At least 10 min | At least 30 min |
 | --- | --- | --- | --- | --- | --- |
-| All | 49,453 | 82.0 | 83.2% | 78.6% | 69.9% |
-| Weekdays only | 25,116 | 77.0 | 83.4% | 78.6% | 69.7% |
-| First quarter of the trip | 11,945 | 41.0 | 68.0% | 62.4% | 54.4% |
-| Second quarter | 11,913 | 63.0 | 79.7% | 74.6% | 63.5% |
-| Third quarter | 12,393 | 88.0 | 88.5% | 83.9% | 75.8% |
-| Last quarter | 13,202 | 111.0 | 95.1% | 91.9% | 84.2% |
+| All | 48,741 | 81.0 | 83.4% | 78.3% | 69.7% |
+| Weekdays only | 24,753 | 76.0 | 83.6% | 78.3% | 69.4% |
+| First quarter of the trip | 11,945 | 41.0 | 68.6% | 62.4% | 54.4% |
+| Second quarter | 11,913 | 63.0 | 80.1% | 74.6% | 63.5% |
+| Third quarter | 12,393 | 88.0 | 88.9% | 83.9% | 75.8% |
+| Last quarter | 12,490 | 111.0 | 95.3% | 91.7% | 84.0% |
 
-Quarters are of the trip's scheduled running time. "Could still be sent" means the announcement came before the stop's departure plus 2 minutes.
+Quarters are of the trip's scheduled running time. By service date the "could still be sent" share ranges from 65.2% (Nov 23) to 95.1% (Nov 21); the same cluster bootstrap gives 78.6% to 88.5% for the pooled 83.4%. Pairs are also clustered within a trip (about 68 stops each), which the day-level resampling covers.
+
+"Could still be sent" means the announcement came no later than 2 minutes after the stop's departure.
 
 ## What it shows
 
 - **The gate's statistic passes.** The pooled median is 30.5 minutes, above the 10-minute threshold.
 - **It passes without much room.** The interval reaches down to 3 minutes, and on most individual days the median was under 10.
 - **About four in ten cancellations are announced after the bus should have left its first stop.** For a rider at the start of a line, those alerts can't help.
-- **Measured where riders wait, the picture is better.** At 83% of stops on canceled trips the announcement came in time to send an alert, and at 79% with at least 10 minutes to spare. Notice grows along the route.
+- **Measured where riders wait, the picture is better.** At 83% of stops on canceled trips the announcement came in time to send an alert, and at 78% with at least 10 minutes to spare. Notice grows along the route.
 - **Weekdays look like the whole.** The stop-level shares for weekdays are within a point of the overall ones.
 - The 37-to-44-minute cluster seen in reschedules (`cancellation-withdrawals.md`) doesn't appear in first announcements: 24 trips fall in the 30-minute band and 12 in the 40-minute band, in line with their neighbors.
+
+## Sensitivity
+
+- **Which announcement counts.** Notice runs from the start of the final cancellation episode, which is the conservative choice: the detector alerts on the first cancellation it sees. For 11 of the 712 trips the first-ever cancellation was before the start but the final episode began at or after it (canceled, shown `SCHEDULED`, canceled again). Measured from the first-ever cancellation instead, the median is 35.5 minutes and 58.8% have at least 10. Either way the gate passes. Whether a brief return to `SCHEDULED` after the start should restart the clock is a question for the model, noted in `docs/ideas.md`.
+- **Gaps in the archive.** A cancellation first posted while ingest was down is stamped at the first fetch afterwards. The sample has 26 gaps of more than 150 s between trip-update fetches, the longest 60.4 minutes (drill 1, Nov 17). Two announced trips were first seen at the fetch that ended a gap, both after that drill, with notice of −75 and −60 minutes: late with or without the gap.
 
 ## Limits
 

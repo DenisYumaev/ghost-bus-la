@@ -162,6 +162,7 @@ Candidate communities to verify and approach: LA transit subreddits and Discords
 - Say "announced cancellation" for a trip marked `CANCELED` in Metro's realtime feed and "unplanned missed trip" for what the pipeline infers. Never "Metro hid" or "Metro failed to report": what the `CANCELED` flag covers isn't documented, so make no claim about why a trip wasn't marked.
 - Every inferred number carries its interval and links to the method page.
 - Alerts based on Metro's feed say "Metro announced". Alerts based on inference say "our estimate" and state the measured precision.
+- Don't promise warning time. An alert is sent "when Metro announces a cancellation", never "before your bus leaves", and no typical lead time is quoted until it is validated (ADR-033: about four in ten cancellations are announced at or after the trip's scheduled start).
 - State the limitations on the method page: untracked buses, contracted lines excluded, detours counted as partial.
 
 ## 3. System architecture

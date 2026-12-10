@@ -34,7 +34,7 @@ One row per announced cancellation per stop of that trip, with the notice a ride
 <details>
 <summary>Model answer</summary>
 
-It resamples whole service dates with replacement: draw 15 dates from the 15, pool every cancellation on the drawn dates, take the median, and repeat 5,000 times with a fixed seed. The interval is the middle 95% of those medians. It says how much the pooled median would move if a different set of days had been observed. Days are the unit because cancellations on one day share causes, so they come in correlated batches. The interval is wide because two days hold half the cancellations: a draw that misses both gives a low median.
+It resamples whole service dates with replacement: draw 15 dates from the 15, pool every cancellation on the drawn dates, take the median, and repeat 5,000 times with a fixed seed. The interval is the middle 95% of those medians. It says how much the pooled median would move if a different set of days had been observed. Days are the unit because cancellations on one day share causes, so they come in correlated batches. The interval is wide because two days hold half the cancellations, so which days a draw happens to include changes the mix of early and late cancellations a great deal.
 
 </details>
 
@@ -60,7 +60,7 @@ Nothing fails, which is the problem. The interval narrows to 20 to 44 minutes an
 <details>
 <summary>Model answer</summary>
 
-Riders further along the route lose alerts that could still help them. 39% of cancellations are announced after the first-stop departure, and all 254 `partial` trips are in that group: a bus pulled mid-route. A rider whose stop is 30 minutes downstream still has time to act. The alerts spec already handles lateness per rider: an alert is suppressed as `too_late` only when the time is more than 2 minutes past the departure at that rider's stop. Measured per stop, an alert could still be sent for 83% of trip-stop pairs, against 62% of trips at the first stop.
+Riders further along the route lose alerts that could still help them. 39% of cancellations are announced after the first-stop departure, and all 254 `partial` trips are in that group: a bus pulled mid-route. A rider whose stop is 30 minutes downstream still has time to act. The alerts spec already handles lateness per rider: an alert is suppressed as `too_late` only when the time is more than 2 minutes past the departure at that rider's stop. Measured per stop, an alert could still be sent for 83% of trip-stop pairs, against 62% of trips at the first stop (both in `docs/research/advance-notice.md`).
 
 </details>
 
