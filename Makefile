@@ -77,7 +77,7 @@ init-secrets:  ## Create the database passwords in SSM once (never replaces, nev
 	uv run python scripts/init_secrets.py
 
 init-mail:  ## Store the Resend key (asked for, never shown) and the From header in SSM: make init-mail FROM='Name <a@b>'
-	@uv run python scripts/init_mail.py "$(FROM)"
+	@uv run python scripts/init_mail.py
 
 deploy-app:  ## Deploy Postgres, the API and Caddy to the VM over SSM: make deploy-app SHA=<full git sha on main>
 	@test -n "$(SHA)" || (echo "usage: make deploy-app SHA=<full git sha>" && exit 2)

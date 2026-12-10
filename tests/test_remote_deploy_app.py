@@ -43,13 +43,14 @@ not_found() {
 case "$name" in
   /ghost-bus-la/mail/resend-api-key)
     case "${MAIL:-}" in
-      both|key-only) echo "${MAIL_KEY:-re_M41lK3y_value}" ;;
+      both|key-only|from-denied) echo "${FAKE_MAIL_KEY:-re_M41lK3y_value}" ;;
       denied) echo "An error occurred (AccessDeniedException)" >&2; exit 254 ;;
       *) not_found ;;
     esac ;;
   /ghost-bus-la/mail/from)
     case "${MAIL:-}" in
-      both) echo "${MAIL_FROM:-LA Bus Reliability <signin@mail.example.test>}" ;;
+      both|from-only) echo "${FAKE_MAIL_FROM:-LA Bus Reliability <signin@mail.example.test>}" ;;
+      from-denied) echo "An error occurred (ThrottlingException)" >&2; exit 254 ;;
       *) not_found ;;
     esac ;;
   *)
@@ -231,22 +232,53 @@ def test_an_ssm_failure_other_than_not_found_stops_the_deploy(tmp_path: Path) ->
     result = run(tmp_path, MAIL="denied")
     assert result.returncode == 1
     assert "could not read /ghost-bus-la/mail/resend-api-key" in result.stdout
+    assert "(AccessDeniedException)" in result.stdout  # the code, not the whole message
     assert not calls(tmp_path, "pull")
 
 
-@pytest.mark.parametrize("sender", ["Evil' X=1 <a@example.test>", "two\nlines <a@example.test>"])
+@pytest.mark.parametrize(
+    "sender",
+    ["Evil' X=1 <a@example.test>", "two\nlines <a@example.test>", "a@example.test\\", "   "],
+)
 def test_a_sender_that_could_break_out_of_its_quotes_is_refused(
     tmp_path: Path, sender: str
 ) -> None:
-    result = run(tmp_path, MAIL="both", MAIL_FROM=sender)
+    result = run(tmp_path, MAIL="both", FAKE_MAIL_FROM=sender)
     assert result.returncode == 1
     assert "From value" in result.stdout
     assert not calls(tmp_path, "pull")
 
 
 def test_a_key_with_unexpected_characters_is_refused(tmp_path: Path) -> None:
-    result = run(tmp_path, MAIL="both", MAIL_KEY="re_abc def")
+    result = run(tmp_path, MAIL="both", FAKE_MAIL_KEY="re_abc def")
     assert result.returncode == 1
     assert "key" in result.stdout
     assert "re_abc" not in result.stdout + result.stderr
     assert not calls(tmp_path, "pull")
+
+
+def test_a_sender_without_a_key_proceeds_with_sign_in_off(tmp_path: Path) -> None:
+    result = run(tmp_path, MAIL="from-only")
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = env_values(tmp_path)
+    assert values["RESEND_API_KEY"] == ""
+    assert values["MAIL_FROM"] == "''"  # blanked, so the API never sees half a configuration
+
+
+def test_a_failed_read_of_the_sender_stops_the_deploy(tmp_path: Path) -> None:
+    result = run(tmp_path, MAIL="from-denied")
+    assert result.returncode == 1
+    assert "could not read /ghost-bus-la/mail/from from SSM (ThrottlingException)" in result.stdout
+    assert "re_M41lK3y" not in result.stdout + result.stderr
+    assert not calls(tmp_path, "pull")
+
+
+def test_a_rollback_keeps_the_mail_settings(tmp_path: Path) -> None:
+    result = run(tmp_path, previous=OLD, READYZ="Database unavailable", MAIL="both")
+    assert result.returncode == 1
+    values = env_values(tmp_path)
+    assert values["API_TAG"] == OLD
+    assert values["RESEND_API_KEY"] == "re_M41lK3y_value"
+    assert values["MAIL_FROM"] == "'LA Bus Reliability <signin@mail.example.test>'"
+    # Rewritten, not appended to: one line per variable.
+    assert len(values) == len((tmp_path / "app/.env").read_text().splitlines())

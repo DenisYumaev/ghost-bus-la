@@ -10,6 +10,7 @@ reads them on the VM (deploy/remote-deploy-app.sh) and sign-in turns on.
 """
 
 import getpass
+import os
 import re
 import sys
 from typing import Any
@@ -20,28 +21,25 @@ PREFIX = "/ghost-bus-la/mail/"
 KEY_NAME = PREFIX + "resend-api-key"
 FROM_NAME = PREFIX + "from"
 
-# The deploy writes both values into a .env file, so it refuses anything else (same rules).
+# The deploy writes both values into a .env file and refuses a key with other characters, and
+# a From with a quote, a backslash or a line break. These rules are at least as strict.
 _KEY = re.compile(r"[A-Za-z0-9_-]+")
-# "Name <local@domain>" or a bare address.
-_FROM = re.compile(r"(?:[^<>'\n]+ )?<?[^\s<>'@]+@[^\s<>'@]+\.[^\s<>'@]+>?")
+_ADDRESS = r"[^\s<>'\\@]+@[^\s<>'\\@]+\.[^\s<>'\\@]+"
+# "Name <local@domain>" or a bare address. A name needs the angle brackets.
+_FROM = re.compile(rf"[^<>'\\\n]*\S <{_ADDRESS}>|{_ADDRESS}")
 
 
 def check(api_key: str, sender: str) -> None:
     if not _KEY.fullmatch(api_key):
         raise ValueError("the key is empty or has unexpected characters")
-    if not _FROM.fullmatch(sender) or sender.count("<") != sender.count(">"):
+    if not _FROM.fullmatch(sender):
         raise ValueError("FROM must look like 'Name <address@domain>'")
 
 
 def store(ssm: Any, api_key: str, sender: str) -> list[str]:
     check(api_key, sender)
-    ssm.put_parameter(
-        Name=KEY_NAME,
-        Value=api_key,
-        Type="SecureString",
-        Overwrite=True,
-        Description="Resend API key, sending access only (scripts/init_mail.py)",
-    )
+    # The sender first: if the second write fails, a sender without a key is harmless, while a
+    # key without a sender would stop every app deploy.
     ssm.put_parameter(
         Name=FROM_NAME,
         Value=sender,
@@ -49,17 +47,24 @@ def store(ssm: Any, api_key: str, sender: str) -> list[str]:
         Overwrite=True,
         Description="From header for outgoing email (scripts/init_mail.py)",
     )
-    return [KEY_NAME, FROM_NAME]
+    ssm.put_parameter(
+        Name=KEY_NAME,
+        Value=api_key,
+        Type="SecureString",
+        Overwrite=True,
+        Description="Resend API key, sending access only (scripts/init_mail.py)",
+    )
+    return [FROM_NAME, KEY_NAME]
 
 
-def main(argv: list[str]) -> int:
-    if len(argv) != 2 or not argv[1]:
+def main(sender: str, ssm: Any = None) -> int:
+    if not sender:
         print("usage: make init-mail FROM='Name <address@domain>'")
         return 2
     try:
-        check("placeholder", argv[1])  # fail on a bad FROM before asking for the key
+        check("placeholder", sender)  # fail on a bad FROM before asking for the key
         api_key = getpass.getpass("Resend API key (not shown): ").strip()
-        written = store(boto3.client("ssm", region_name="us-west-2"), api_key, argv[1])
+        written = store(ssm or boto3.client("ssm", region_name="us-west-2"), api_key, sender)
     except ValueError as error:
         print(f"not stored: {error}")
         return 2
@@ -68,4 +73,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    # FROM comes from the environment (make exports a command-line variable to its recipes),
+    # not from the recipe's text, where a quote or a `$` in a display name would be re-read by
+    # the shell.
+    sys.exit(main(os.environ.get("FROM", "")))

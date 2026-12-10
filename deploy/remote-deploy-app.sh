@@ -72,8 +72,10 @@ optional_parameter() {
   elif grep -q ParameterNotFound "$errors"; then
     rm -f "$errors"
   else
+    # The error's code only (for example AccessDeniedException): this log is public, and the
+    # full message can carry ARNs.
+    echo "could not read $1 from SSM $(grep -o '([A-Za-z]*)' "$errors" | head -1)" >&2
     rm -f "$errors"
-    echo "could not read $1 from SSM" >&2
     return 1
   fi
 }
@@ -97,8 +99,15 @@ read_mail_settings() {
     echo "the email key is set but /ghost-bus-la/mail/from is not (make init-mail)"
     return 1
   fi
+  # A quote or a backslash could end the quoted value in .env early or leave it open; a blank
+  # value would pass here and then stop the API at start (a key with no sender).
   case "$MAIL_FROM" in
-    *"'"* | *$'\n'*) echo "the From value in SSM contains a quote or a line break"; return 1 ;;
+    *"'"* | *'\'* | *$'\n'*)
+      echo "the From value in SSM contains a quote, a backslash or a line break"
+      return 1
+      ;;
+    *[![:space:]]*) ;;
+    *) echo "the From value in SSM is blank (make init-mail)"; return 1 ;;
   esac
 }
 
@@ -115,9 +124,9 @@ write_env() {
   (
     umask 077
     printf 'API_TAG=%s\nAPI_DOMAIN=%s\nSITE_DOMAIN=%s\nCADDYFILE_SHA=%s\nPOSTGRES_PASSWORD=%s\nAPI_DB_PASSWORD=%s\nPIPELINE_DB_PASSWORD=%s\n' \
-      "$1" "$API_DOMAIN" "$SITE_DOMAIN" "$CADDYFILE_SHA" "$postgres" "$api" "$pipeline" > "$DIR/.env"
-    # Single quotes: compose reads the value literally, spaces and angle brackets included.
-    printf "RESEND_API_KEY=%s\nMAIL_FROM='%s'\n" "$MAIL_KEY" "$MAIL_FROM" >> "$DIR/.env"
+      "$1" "$API_DOMAIN" "$SITE_DOMAIN" "$CADDYFILE_SHA" "$postgres" "$api" "$pipeline" > "$DIR/.env" &&
+      # Single quotes: compose reads the value literally, spaces and angle brackets included.
+      printf "RESEND_API_KEY=%s\nMAIL_FROM='%s'\n" "$MAIL_KEY" "$MAIL_FROM" >> "$DIR/.env"
   ) || return 1
 }
 
