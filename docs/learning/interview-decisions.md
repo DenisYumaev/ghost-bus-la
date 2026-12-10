@@ -435,6 +435,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Guard on the gate:** in the gated run a skipped test is a failure (root `conftest.py`). The suite sits 11 points above the floor, so without that a whole block of database tests could start skipping and the gate would still pass.
 - **Record:** `Makefile` (`test`, `test-integration`); `conftest.py`; infra spec section 5; quiz 057. Numbers are from both targets run on 2026-12-04 (PR #69's description has the pytest summaries).
 
+### 15aj. The Resend adapter: one attempt, and errors that say what to do next (M3; ADR-032)
+
+- **Decision:** `ResendMailer.send` makes exactly one HTTP request and either returns the provider's message id or raises one of three errors: temporary (try later), quota (temporary, and tell the owner), permanent (never retry).
+- **Why no retry inside the adapter:** its two callers need different things. A sign-in request has a rider waiting, so it fails fast with a 503 and the rider asks again. An alert has an outbox row with a retry schedule and an idempotency key. A retry loop inside the adapter would hold a request thread for the first and fight the schedule of the second.
+- **Why the errors are classes, not status codes:** the caller's question is "retry or give up?", and the answer isn't the status alone. A 409 means "still in flight, retry" for one error code and "same key, different body, a bug" for another; a 429 can be a rate limit or a used-up quota. The adapter is the one place that knows Resend's codes; everything else sees three classes.
+- **What an error may carry:** the HTTP status and the provider's error code, reduced to letters, digits and underscores. Never the provider's message (it can quote the rider's address), never the request (it holds a working sign-in link), never the key. A property test feeds arbitrary text as the code and message and checks the error stays short and plain.
+- **A success without an id is a failure.** There would be nothing to record as sent. For an alert the retry carries the idempotency key, so a message that did go out isn't sent twice.
+- **Fail closed on configuration:** a key without a sender, or a key together with the development file mailer, stops the app at startup. Guessing could send real riders' links to a file.
+- **Rejected:** Resend's SDK (a dependency in the request path for one JSON call); retries in the adapter; passing the provider's message through to the log.
+- **Record:** ADR-032; API spec section 5 ("As built, email adapter"); `services/api/src/ghostbus_api/mail.py`; `services/api/tests/test_mail.py`; quiz 059.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

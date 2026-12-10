@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ghostbus_api import problems
 from ghostbus_api.db import make_engine
-from ghostbus_api.mail import FileMailer, Mailer
+from ghostbus_api.mail import FileMailer, Mailer, ResendMailer
 from ghostbus_api.routers import auth, cancellations, health, lines, meta, system, trips
 from ghostbus_api.settings import Settings, from_env
 
@@ -23,9 +23,17 @@ def los_angeles_today() -> date:
 
 def build_mailer(settings: Settings) -> Mailer | None:
     """The mailer the environment configures, or None when sign-in email isn't set up (the
-    public data endpoints must start regardless). The provider adapter arrives with the
-    provider (ADR-018); until then the only mailer is the development one, which writes
-    working sign-in links to a file, so a public deployment refuses to start with it."""
+    public data endpoints must start regardless; ADR-018 decision 4). A half-configured or
+    doubly configured mailer stops the app: guessing which was meant could send real riders'
+    links to a file, or nowhere."""
+    if settings.resend_api_key is not None and settings.mail_dir is not None:
+        raise RuntimeError(
+            "both GHOSTBUS_RESEND_API_KEY and GHOSTBUS_MAIL_DIR are set: choose one mailer"
+        )
+    if settings.resend_api_key is not None:
+        if settings.mail_from is None:
+            raise RuntimeError("GHOSTBUS_RESEND_API_KEY is set but GHOSTBUS_MAIL_FROM is not")
+        return ResendMailer(settings.resend_api_key, settings.mail_from)
     if settings.mail_dir is None:
         return None
     if settings.public:

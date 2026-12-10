@@ -134,3 +134,27 @@ Both status checks are `ok`; both alarms return to `OK`, which sends an email; t
 **Afterwards**
 
 An outage longer than 5 minutes, or any lost data, gets an incident write-up in `docs/incidents/` (ADR-003).
+
+## signin-email-not-sent
+
+**Signal:** the API log line `sign-in email not sent, request <id>: email not sent: status <n>, <code>`, and riders seeing "The sign-in email could not be sent" (a 503 from `POST /v1/auth/magic-link`). There is no alert rule yet; until alert routing exists (M4) this is found in the log or reported by a rider. At error level the line means the quota is used up.
+
+**What it means, by code**
+
+- `daily_quota_exceeded`, `monthly_quota_exceeded` (429): the Resend plan's quota is spent. On the free plan the daily quota resets at midnight UTC. Every sign-in fails until then, and alerts are lost (ADR-032). This is the signal to move to the paid plan.
+- `rate_limit_exceeded` (429), a 5xx, or a class name such as `ConnectTimeout` with status 0: Resend or the network is having trouble. Riders can ask again; nothing needs fixing unless it lasts.
+- `validation_error` (422): Resend refused the address or the sender. If it happens for every address, the `From` value (`GHOSTBUS_MAIL_FROM`) or the sender domain's DNS records are wrong.
+- `missing_api_key`, `invalid_api_key`, `restricted_api_key` (401, 403): the key in SSM is wrong, revoked, or lacks sending access.
+- `invalid_idempotent_request` (409): the same idempotency key was sent with a different body. A bug in the caller, never in a sign-in link (they carry no key).
+
+**How to confirm**
+
+```bash
+docker logs --since 1h ghostbus-api 2>&1 | grep 'sign-in email not sent'
+```
+
+The line never holds the rider's address or the link. Resend's dashboard lists what it accepted and why it refused the rest.
+
+**How to fix**
+
+Quota: upgrade the plan (owner). Key or sender: correct the SSM parameter or the DNS records, then redeploy the app so the container reads the new value. The unsent link was already withdrawn, so a failed send never counts against the rider's hourly limit.
