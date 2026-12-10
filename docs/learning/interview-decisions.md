@@ -458,6 +458,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** Resend's SDK (a dependency in the request path for one JSON call); retries in the adapter; passing the provider's message through to the log.
 - **Record:** ADR-032; API spec section 5 ("As built, email adapter"); `services/api/src/ghostbus_api/mail.py`; `services/api/tests/test_mail.py`; quiz 059.
 
+### 15ak. The sign-in pages: the browser holds the session, so the browser renders them (M3)
+
+- **Decision:** `/account` and `/auth/verify` are client components that call the API from the rider's browser. Every public page stays server-rendered.
+- **Why not on the server like the rest:** the session cookie is host-only on `api.labusreliability.com` (ADR-009), so the site's server at `www` never receives it. Only the browser can make a request that carries it. Sharing the cookie with the parent domain would let the server render the page, and would also expose the session to every sibling subdomain.
+- **The token never reaches a server log:** the emailed link carries it in the URL fragment, which browsers don't send. The page reads it and removes it from the address bar with `history.replaceState` before the request is even sent, so it isn't left in the history either.
+- **Three outcomes for a link, not two:** signed in; used or expired (the token is cleared and a new link is offered); and "no verdict" when the API can't be reached, where the token is kept in memory so "Try again" re-sends it. Forgetting it in the third case would turn an outage into a lost sign-in. My first version kept it in the URL and reloaded the page; the review pointed out that ADR-010 says to clear the fragment once read, and holding it in a ref gives the retry without the exposure.
+- **A bug class designed out:** React runs effects twice in development. The token works once, so a second POST would fail and show "link already used" over a sign-in that succeeded. A ref makes the POST happen once, and a test renders the page in `StrictMode` to prove it.
+- **The same answer for every address:** the form says "if that address can receive email", matching the API, which never reveals whether an account exists.
+- **Rejected for now:** TanStack Query, React Hook Form and Zod for one email field and three requests (the web spec lists them; they arrive with the commute builder, where a multi-step form earns them). A `NEXT_PUBLIC_` variable for the API's address (the server component already knows it and passes it as a prop).
+- **Record:** web spec section 3 ("Sign-in pages as built"); `web/components/account/`; `web/lib/api/browser.ts`; quiz 060.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

@@ -31,6 +31,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Link href="/status" className="inline-flex min-h-11 items-center">
               {t("nav.status")}
             </Link>
+            <Link href="/account" className="inline-flex min-h-11 items-center">
+              {t("nav.account")}
+            </Link>
           </nav>
         </header>
         <main className="flex-1 py-6">{children}</main>
