@@ -5,17 +5,18 @@
  * when nobody is. Commutes and alert history join it as they are built (web spec section 3).
  * It renders in the browser because only the browser holds the session cookie (ADR-009).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
 import { t } from "@/lib/messages";
 
+import { Announce } from "./Announce";
 import { SignInForm } from "./SignInForm";
 
 type State =
   | { step: "loading" }
-  | { step: "signedOut"; notice?: "deleted" }
+  | { step: "signedOut"; notice?: "deleted" | "signedOut" }
   | { step: "unavailable" }
   | { step: "signedIn"; email: string; confirming: boolean; busy: boolean; failed: boolean };
 
@@ -49,6 +50,15 @@ export function Account({ apiUrl }: { apiUrl: string }) {
     setAttempt((n) => n + 1);
   }
 
+  // Backing out of the delete confirmation puts focus back on the button that opened it.
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const confirming = state.step === "signedIn" && state.confirming;
+  const wasConfirming = useRef(false);
+  useEffect(() => {
+    if (wasConfirming.current && !confirming) deleteButton.current?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
+
   if (state.step === "loading") return <p role="status">{t("loading")}</p>;
   if (state.step === "unavailable") {
     return (
@@ -63,7 +73,11 @@ export function Account({ apiUrl }: { apiUrl: string }) {
   if (state.step === "signedOut") {
     return (
       <div className="space-y-4">
-        {state.notice === "deleted" && <p role="status">{t("account.deleted")}</p>}
+        {state.notice && (
+          <Announce role="status">
+            <p>{t(state.notice === "deleted" ? "account.deleted" : "account.signedOut")}</p>
+          </Announce>
+        )}
         <SignInForm apiUrl={apiUrl} />
       </div>
     );
@@ -75,8 +89,8 @@ export function Account({ apiUrl }: { apiUrl: string }) {
     setState({ ...signedIn, busy: true, failed: false });
     const outcome = await call(apiUrl, method, path);
     if (outcome.ok) {
-      setState({ step: "signedOut", notice: method === "DELETE" ? "deleted" : undefined });
-    } else if (outcome.status === 401) setState({ step: "signedOut" });
+      setState({ step: "signedOut", notice: method === "DELETE" ? "deleted" : "signedOut" });
+    } else if (outcome.status === 401) setState({ step: "signedOut", notice: "signedOut" });
     else setState({ ...signedIn, busy: false, failed: true });
   }
 
@@ -85,7 +99,7 @@ export function Account({ apiUrl }: { apiUrl: string }) {
       <p>{t("account.signedInAs", { email: state.email })}</p>
       {state.failed && <p role="alert">{t("account.failed")}</p>}
       {state.confirming ? (
-        <div className="space-y-3 rounded border border-border p-3">
+        <Announce className="space-y-3 rounded border border-border p-3">
           <p>{t("account.deleteWarning")}</p>
           <div className="flex flex-wrap gap-3">
             <button
@@ -105,7 +119,7 @@ export function Account({ apiUrl }: { apiUrl: string }) {
               {t("account.deleteCancel")}
             </button>
           </div>
-        </div>
+        </Announce>
       ) : (
         <div className="flex flex-wrap gap-3">
           <button
@@ -118,6 +132,7 @@ export function Account({ apiUrl }: { apiUrl: string }) {
           </button>
           <button
             type="button"
+            ref={deleteButton}
             className={button}
             disabled={state.busy}
             onClick={() => setState({ ...signedIn, confirming: true, failed: false })}

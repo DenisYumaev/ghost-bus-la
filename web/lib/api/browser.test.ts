@@ -5,7 +5,7 @@ import { call } from "./browser";
 const API = "https://api.example.test";
 
 function answerWith(response: Response | Error) {
-  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
     if (response instanceof Error) throw response;
     return response;
   });

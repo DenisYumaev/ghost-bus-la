@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -74,19 +74,50 @@ describe("VerifyLink", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it.each([503, 0, 500])(
-    "keeps the token when the API can't be reached (%i), so a reload retries",
+  it("takes the token out of the address bar before the API has answered", async () => {
+    // ADR-010: cleared once read. The request can take seconds; the token must not sit in the
+    // URL for that long, or be left in the history if the rider navigates away.
+    let finish: (value: unknown) => void = () => {};
+    call.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    open(`#token=${TOKEN}`);
+
+    render(<VerifyLink apiUrl={API} />);
+
+    await waitFor(() => expect(call).toHaveBeenCalled());
+    expect(window.location.hash).toBe("");
+    finish({ ok: true, data: null });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/account"));
+  });
+
+  it.each([503, 0, 500, 403])(
+    "gives no verdict on the link for a %i, and Try again re-sends the same token",
     async (status) => {
-      call.mockResolvedValue({ ok: false, status });
+      call
+        .mockResolvedValueOnce({ ok: false, status })
+        .mockResolvedValueOnce({ ok: true, data: null });
       open(`#token=${TOKEN}`);
 
       render(<VerifyLink apiUrl={API} />);
 
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toContain("We couldn't sign you in just now.");
-      expect(window.location.hash).toBe(`#token=${TOKEN}`);
+      expect(alert.textContent).toContain("Your link may still work.");
+      expect(window.location.hash).toBe(""); // the token is held in memory, not in the URL
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account"));
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(call).toHaveBeenLastCalledWith(API, "POST", "/v1/auth/verify", { token: TOKEN });
     },
   );
+
+  it("moves focus to the message when the link can't be used", async () => {
+    call.mockResolvedValue({ ok: false, status: 400 });
+    open(`#token=${TOKEN}`);
+    render(<VerifyLink apiUrl={API} />);
+    const alert = await screen.findByRole("alert");
+    expect(document.activeElement).toBe(alert);
+  });
 
   it("never renders the token", async () => {
     call.mockResolvedValue({ ok: false, status: 400 });

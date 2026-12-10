@@ -53,6 +53,9 @@ describe("Account", () => {
 
     await screen.findByLabelText("Email address");
     expect(call).toHaveBeenLastCalledWith(API, "POST", "/v1/auth/logout");
+    const notice = screen.getByRole("status");
+    expect(notice.textContent).toBe("You're signed out.");
+    expect(document.activeElement).toBe(notice);
   });
 
   it("stays signed in and says so when signing out fails", async () => {
@@ -73,11 +76,15 @@ describe("Account", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
     expect(call).toHaveBeenCalledTimes(1); // only the GET so far
-    expect(screen.getByText(/This deletes your account/)).toBeTruthy();
+    const warning = screen.getByText(/This deletes your account/);
+    // The button that was focused is gone: focus moves to the warning, so it is read out.
+    expect(document.activeElement?.contains(warning)).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
 
-    await screen.findByText("Your account has been deleted.");
+    const notice = await screen.findByRole("status");
+    expect(notice.textContent).toBe("Your account has been deleted.");
+    expect(document.activeElement).toBe(notice);
     expect(call).toHaveBeenLastCalledWith(API, "DELETE", "/v1/me");
     expect(screen.queryByText(/Signed in as/)).toBeNull();
   });
@@ -91,13 +98,55 @@ describe("Account", () => {
 
     await waitFor(() => expect(screen.queryByText(/This deletes your account/)).toBeNull());
     expect(call).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete my account" }));
   });
 
-  it("treats a 401 on sign-out or deletion as already signed out", async () => {
+  it("treats a 401 on deletion as already signed out, and doesn't claim a deletion", async () => {
     call.mockResolvedValueOnce(SIGNED_IN).mockResolvedValueOnce({ ok: false, status: 401 });
     render(<Account apiUrl={API} />);
     fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
     await screen.findByLabelText("Email address");
+    expect(screen.getByRole("status").textContent).toBe("You're signed out.");
+    expect(screen.queryByText("Your account has been deleted.")).toBeNull();
+  });
+
+  it.each([503, 403, 0])("keeps the confirmation open when deleting fails (%i)", async (status) => {
+    call.mockResolvedValueOnce(SIGNED_IN).mockResolvedValueOnce({ ok: false, status });
+    render(<Account apiUrl={API} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete my account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That didn't work. Try again in a few minutes.",
+    );
+    expect(screen.getByRole("button", { name: "Yes, delete it" })).toBeTruthy();
+    expect(screen.getByText(/Signed in as/)).toBeTruthy();
+  });
+
+  it("disables both buttons while a request is in flight, so a double tap sends one", async () => {
+    let finish: (value: unknown) => void = () => {};
+    call.mockResolvedValueOnce(SIGNED_IN).mockReturnValueOnce(new Promise((r) => (finish = r)));
+    render(<Account apiUrl={API} />);
+
+    const signOut = (await screen.findByRole("button", { name: "Sign out" })) as HTMLButtonElement;
+    fireEvent.click(signOut);
+    fireEvent.click(signOut);
+
+    expect(signOut.disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Delete my account" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(call).toHaveBeenCalledTimes(2); // the GET and one POST
+    finish({ ok: true, data: null });
+    await screen.findByLabelText("Email address");
+  });
+
+  it("doesn't take focus when the page simply loads signed out", async () => {
+    call.mockResolvedValue({ ok: false, status: 401 });
+    render(<Account apiUrl={API} />);
+    await screen.findByLabelText("Email address");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
   });
 });

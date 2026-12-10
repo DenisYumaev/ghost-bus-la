@@ -16,7 +16,7 @@ function submit(email: string) {
 beforeEach(() => call.mockReset());
 
 describe("SignInForm", () => {
-  it("asks the API for a link and says what happens next, the same for every address", async () => {
+  it("asks the API for a link and says what happens next, without saying whether an account exists", async () => {
     call.mockResolvedValue({ ok: true, data: { detail: "ignored" } });
     render(<SignInForm apiUrl={API} />);
 
@@ -28,7 +28,10 @@ describe("SignInForm", () => {
     });
     // The form is gone: a second click can't use up the hourly limit.
     expect(screen.queryByRole("button", { name: "Email me a sign-in link" })).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("15 minutes");
+    const sent = screen.getByRole("status");
+    expect(sent.textContent).toContain("15 minutes");
+    // The form the rider was in is gone; focus lands on what replaced it.
+    expect(document.activeElement).toBe(sent);
   });
 
   it("does not call the API for an empty address", () => {
@@ -36,6 +39,7 @@ describe("SignInForm", () => {
     submit("   ");
     expect(call).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Enter your email address.");
+    expect(document.activeElement).toBe(screen.getByLabelText("Email address"));
   });
 
   it("ties a rejected address to the field", async () => {
@@ -49,12 +53,15 @@ describe("SignInForm", () => {
     const field = screen.getByLabelText("Email address");
     expect(field.getAttribute("aria-invalid")).toBe("true");
     expect(field.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(document.activeElement).toBe(field);
   });
 
   it.each([
     [503, "Sign-in isn't available right now. Try again in a few minutes."],
     [0, "Sign-in isn't available right now. Try again in a few minutes."],
     [500, "Sign-in isn't available right now. Try again in a few minutes."],
+    // A host the API doesn't allow (a preview deployment): not the rider's typo either.
+    [403, "Sign-in isn't available right now. Try again in a few minutes."],
   ])("says sign-in is unavailable for a %i and lets the rider retry", async (status, text) => {
     call.mockResolvedValue({ ok: false, status });
     render(<SignInForm apiUrl={API} />);

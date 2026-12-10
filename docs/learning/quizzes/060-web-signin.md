@@ -49,7 +49,7 @@ It makes the effect's work happen once per page load. In development React mount
 
 </details>
 
-## 3. What breaks if the verify page clears the fragment before it knows the outcome?
+## 3. What breaks if the verify page forgot the token as soon as a request failed with no answer?
 
 **Your answer:**
 
@@ -58,7 +58,7 @@ It makes the effect's work happen once per page load. In development React mount
 <details>
 <summary>Model answer</summary>
 
-An outage becomes a lost sign-in. If the API is down or the phone is offline, the POST never reaches a verdict and the token is still unused on the server. With the fragment already cleared, reloading the page has nothing to send, and the rider has to request another link (and wait for another email) for a token that was still good. Keeping it in that one case means "Try again" works. Once the API has answered, yes or no, the fragment is cleared.
+An outage becomes a lost sign-in. If the API is down or the phone is offline, the POST never reaches a verdict and the token is still unused on the server. With the token gone, "Try again" has nothing to send, and the rider has to request another link (and wait for another email) for a token that was still good. So the page keeps it, but in memory (a ref), not in the address bar: the fragment is removed the moment it is read (ADR-010), which keeps the token out of the browser history, and the retry re-sends it from memory.
 
 </details>
 

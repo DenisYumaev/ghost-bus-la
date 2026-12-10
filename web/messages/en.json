@@ -112,6 +112,7 @@
   "verify.working": "Signing you in…",
   "verify.used": "This sign-in link has expired or was already used.",
   "verify.newLink": "Get a new link",
-  "verify.unavailable": "We couldn't sign you in just now. Your link is still good.",
-  "verify.retry": "Try again"
+  "verify.unavailable": "We couldn't sign you in just now. Your link may still work.",
+  "verify.retry": "Try again",
+  "account.signedOut": "You're signed out."
 }
