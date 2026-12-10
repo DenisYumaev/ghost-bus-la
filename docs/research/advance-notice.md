@@ -1,0 +1,86 @@
+# How far ahead cancellations are announced: service dates 2026-11-15 to 2026-11-29
+
+**Query:** `uv run python scripts/research_advance_notice.py` over the local dbt build (service dates Nov 15–29 synced), run 2026-12-09. Read-only. This is the measurement for the M1 product gate in `docs/SPEC.md` section 2.6; the decision is ADR-033.
+
+**Population:** 712 announced cancellations among 177,520 scheduled trips on 15 service dates. "Announced" is `fct_trip_outcomes.announced`: marked `CANCELED` and not scheduled again before the scheduled start (ADR-024 decision 7, ADR-031). The 134 cancellations withdrawn before the start are not in it.
+
+**Advance notice** is the scheduled start (departure from the first stop) minus the first fetch of the final cancellation episode, in minutes. It is negative when the cancellation was announced after the trip should have left. Trip updates are cut every 60 s, so each value is good to about a minute.
+
+## Notice at the first stop
+
+| Measure | Value |
+| --- | --- |
+| p10 / p25 / **p50** / p75 / p90, minutes | −55.0 / −22.3 / **30.5** / 145.0 / 277.9 |
+| Announced at or after the scheduled start | 279 of 712 (39.2%) |
+| Announced 0 to 10 minutes before | 25 (3.5%) |
+| Announced at least 10 minutes before | 408 (57.3%) |
+| Announced at least 30 minutes before | 360 (50.6%) |
+| Announced at least 60 minutes before | 303 (42.6%) |
+
+The distribution has two groups, not one hump: a late group announced after departure, and an early group spread evenly from 10 minutes to several hours ahead (12 to 26 trips in every 10-minute band up to two hours). The median falls in the thin part between them, so it moves a lot when the mix changes.
+
+## By outcome
+
+| Outcome | Trips | Median notice | At or after the start | At least 10 min |
+| --- | --- | --- | --- | --- |
+| missed | 419 | 113.0 | 2.1% | 92.1% |
+| partial | 254 | −33.0 | 100% | 0% |
+| ran | 21 | −18.0 | 66.7% | 28.6% |
+| unknown | 18 | 270.0 | 11.1% | 88.9% |
+
+The two groups are two kinds of event. A trip canceled outright (it never ran: `missed`) is nearly always announced ahead, with a median of almost two hours. Every one of the 254 `partial` trips was announced after its start: a bus was seen running, then the trip was marked canceled.
+
+## By day
+
+| Day type | Service dates | Trips | Median notice | At or after the start | At least 10 min |
+| --- | --- | --- | --- | --- | --- |
+| weekday | 9 | 363 | 24.0 | 41.6% | 55.1% |
+| saturday | 2 | 20 | 73.0 | 15.0% | 85.0% |
+| sunday | 4 | 329 | 38.0 | 38.0% | 58.1% |
+
+Day types come from the schedule (ADR-025), so Thanksgiving (Nov 26) counts as a Sunday.
+
+Days differ far more than day types do. Two dates hold half the cancellations: Nov 15 (247) and Nov 27 (112). Per-day medians, sorted: −21, −17, −15, −13, −12, −1, 3.5, 5.5, 32, 32, 70, 73, 92, 95.5, 104.5. **Eight of the 15 days had a median under 10 minutes**, and the median of the per-day medians is 5.5. On a quiet day most cancellations are the late kind; on a bad day Metro cancels many trips ahead of time, and those days dominate the pooled figure.
+
+## How sure the median is
+
+Cancellations on one day share causes, so the 712 aren't independent. A cluster bootstrap (resampling whole service dates with replacement, 5,000 draws, seed 20261209) gives:
+
+| Measure | Point | 95% interval |
+| --- | --- | --- |
+| Pooled median notice, minutes | 30.5 | 3.0 to 56.0 |
+| Share announced at least 10 minutes ahead | 57.3% | 47.4% to 64.4% |
+
+5.8% of the draws had a median under 10 minutes. Fifteen days is few clusters, so the interval is itself rough.
+
+## At the rider's stop
+
+Alerts match on the departure time at the rider's stop, not the first stop (alerts spec section 4), and an alert is dropped as `too_late` once the time is more than 2 minutes past that departure (section 5.3). So this repeats the measurement for every stop of every announced trip: 49,453 trip-stop pairs.
+
+| Stops | Pairs | Median notice at the stop | An alert could still be sent | At least 10 min | At least 30 min |
+| --- | --- | --- | --- | --- | --- |
+| All | 49,453 | 82.0 | 83.2% | 78.6% | 69.9% |
+| Weekdays only | 25,116 | 77.0 | 83.4% | 78.6% | 69.7% |
+| First quarter of the trip | 11,945 | 41.0 | 68.0% | 62.4% | 54.4% |
+| Second quarter | 11,913 | 63.0 | 79.7% | 74.6% | 63.5% |
+| Third quarter | 12,393 | 88.0 | 88.5% | 83.9% | 75.8% |
+| Last quarter | 13,202 | 111.0 | 95.1% | 91.9% | 84.2% |
+
+Quarters are of the trip's scheduled running time. "Could still be sent" means the announcement came before the stop's departure plus 2 minutes.
+
+## What it shows
+
+- **The gate's statistic passes.** The pooled median is 30.5 minutes, above the 10-minute threshold.
+- **It passes without much room.** The interval reaches down to 3 minutes, and on most individual days the median was under 10.
+- **About four in ten cancellations are announced after the bus should have left its first stop.** For a rider at the start of a line, those alerts can't help.
+- **Measured where riders wait, the picture is better.** At 83% of stops on canceled trips the announcement came in time to send an alert, and at 79% with at least 10 minutes to spare. Notice grows along the route.
+- **Weekdays look like the whole.** The stop-level shares for weekdays are within a point of the overall ones.
+- The 37-to-44-minute cluster seen in reschedules (`cancellation-withdrawals.md`) doesn't appear in first announcements: 24 trips fall in the 30-minute band and 12 in the 40-minute band, in line with their neighbors.
+
+## Limits
+
+- Internal numbers from 15 days, before validation against Metro's report (M5). Not for the site or the resume.
+- Stops are counted equally. Ridership per stop isn't known, so "83% of stops" isn't "83% of riders".
+- For a trip canceled after it started, the feed doesn't say where the bus stopped serving. The stop-level table counts every later stop as affected, and counts earlier stops as too late even though the bus may have served them.
+- Notice is measured to the first fetch that showed the cancellation. A rider gets the email later by the detection-to-send time (target: p95 under 120 s).
+- One schedule version and no service change in the sample. Rerun after Dec 13.

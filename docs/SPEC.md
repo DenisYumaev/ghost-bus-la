@@ -300,6 +300,7 @@ ADR-001 and ADR-002 are written and accepted. Rows 003 onward are decisions alre
 | 018 | Email through a transactional provider behind an adapter | Deliverability is a product feature | Running a mail server | Second provider as failover |
 | 031 | An announced cancellation is withdrawn only by a return to `SCHEDULED` before the scheduled start; absence from the stream is not a withdrawal | In 15 service dates absence never preceded a withdrawal, and a feed gap must not suppress a real alert. A withdrawal is reversible: 11 of 145 returns to `SCHEDULED` were canceled again | Also treating absence as withdrawal (the alerts spec's first wording) | |
 | 032 | Resend is the email provider, called over HTTPS with `httpx`; no SDK | Free at this volume, idempotency keys for alert retries, no approval wait | Amazon SES: a new account can only send to verified addresses until AWS reviews a request. Postmark: a third vendor to compare when the free plan here already covers the need | Paid plan from about 50 emails a day; second provider as failover |
+| 033 | Announced-cancellation alerts stay the primary feature after the advance-notice gate; copy promises no lead time; re-measure at 28 service dates | The gate's rule was fixed before the data: median notice 30.5 minutes against a 10-minute threshold. At the rider's stop an alert could still be sent for 83% of trip-stop pairs | Demoting alerts on the per-day medians (8 of 15 days under 10 minutes): a different statistic from the one the gate named. Dropping late announcements: loses downstream riders | |
 | 019 | No staging environment; preview deploys for web, feature flags and a compose-based smoke test for backend | Cost; one engineer | Full staging stack | Staging VM |
 | 020 | Dataset published on Hugging Face and GitHub Releases, not a public S3 bucket | No egress bill surprises; discoverable | Public S3 bucket | |
 | 021 | Realtime source: snapshots cut from the Metro API WebSocket; announced cancellations read from trip updates. Supersedes ADR-001 decisions 1 and 3 | The probe found the REST realtime endpoints empty and the canceled-service API dead since 2022; the WebSocket is live and needs no key | Waiting for a Swiftly key before archiving: loses days of history | Swiftly GTFS-realtime as a second source |
@@ -486,12 +487,12 @@ Settled since:
 | When is an announced cancellation withdrawn? | Only when the feed shows the trip `SCHEDULED` again before its scheduled start. Leaving the stream doesn't count (owner, 2026-12-04). A second cancellation reopens the event | ADR-031; `docs/research/cancellation-withdrawals.md` |
 | Which email provider, and its free-tier limits and idempotency-key support? | Resend. Free plan: 100 emails a day (UTC day) and 3,000 a month; `Idempotency-Key` header, kept 24 hours (owner, 2026-12-04; limits read from Resend's docs the same day) | ADR-032 |
 | The 120 KB JavaScript budget vs about 177 KB of Next.js runtime | Budget raised to 180 KB (owner, 2026-12-04) | Web spec section 7 |
+| How far in advance do cancellations first appear, as a distribution? | Over service dates Nov 15–29 (712 announced cancellations) the median notice at the first stop is 30.5 minutes (cluster-bootstrap 95% interval 3.0 to 56.0); 39.2% are announced at or after the scheduled start. The gate in 2.6 passes, narrowly: alerts stay primary, with no promised lead time in copy. Internal numbers until M5 | ADR-033; `docs/research/advance-notice.md` |
 
 Still open:
 
 | Question | Why it matters | Settle by |
 | --- | --- | --- |
-| How far in advance do cancellations first appear, as a distribution? | Product gate 2.6 | M1, from a week of archive |
 | What does the `CANCELED` flag cover? Contracted lines? Unplanned cancellations? | Product copy and reconciliation scope | M1 to M4, by comparing with outcomes and Metro's report |
 | Does the WebSocket throttle or drop long-lived connections? | Ingest design | M0, first 48 hours |
 | Snapshot sizes, raw and compressed | Cadence and storage cost | M0 |
