@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml  # type: ignore[import-untyped]  # dbt and pre-commit ship PyYAML; no stubs installed
 
 REPO = Path(__file__).resolve().parents[1]
@@ -100,13 +101,18 @@ def test_a_change_to_any_deploy_input_builds_and_so_deploys() -> None:
         assert (REPO / path).is_file(), path
 
 
-def test_only_a_build_from_main_moves_the_main_tag() -> None:
-    # The workflow can be started by hand on any branch (a rollback drill builds a broken image
-    # that way). That build is published under its own SHA only: `:main` must keep naming the
-    # newest image built from main.
-    text = WORKFLOW.read_text()
-    tag_lines = [line.strip() for line in text.splitlines() if ":main" in line and "IMAGE" in line]
-    assert tag_lines == [
-        "${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || '' }}"
+@pytest.mark.parametrize("name", ["api-image.yml", "ingest-image.yml"])
+def test_only_a_build_from_main_moves_the_main_tag(name: str) -> None:
+    # Either workflow can be started by hand on any branch (a rollback drill builds a broken
+    # image that way). That build is published under its own SHA only: `:main` must keep naming
+    # the newest image built from main. Exactly these two tags, and no third.
+    loaded = yaml.safe_load((REPO / ".github/workflows" / name).read_text())
+    (build,) = [
+        step
+        for step in loaded["jobs"]["build"]["steps"]
+        if "docker/build-push-action" in step.get("uses", "")
     ]
-    assert "${{ env.IMAGE }}:${{ github.sha }}" in text
+    assert [line.strip() for line in build["with"]["tags"].splitlines()] == [
+        "${{ env.IMAGE }}:${{ github.sha }}",
+        "${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || '' }}",
+    ]

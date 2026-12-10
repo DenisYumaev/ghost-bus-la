@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      packages: write # publish to GHCR on main; unused on pull requests
+      packages: write # publish to GHCR; unused on pull requests, which only build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -84,7 +84,7 @@ jobs:
           code=0; timeout 20 docker run --rm api:smoke || code=$?
           test "$code" -ne 0 && test "$code" -ne 124
       # Only after the smoke test passes: a broken image is never published.
-      - name: Build (and push on main)
+      - name: Build (and push, except on pull requests)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
