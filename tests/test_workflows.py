@@ -98,3 +98,15 @@ def test_a_change_to_any_deploy_input_builds_and_so_deploys() -> None:
         assert path in on["push"]["paths"], path
         assert path in on["pull_request"]["paths"], path
         assert (REPO / path).is_file(), path
+
+
+def test_only_a_build_from_main_moves_the_main_tag() -> None:
+    # The workflow can be started by hand on any branch (a rollback drill builds a broken image
+    # that way). That build is published under its own SHA only: `:main` must keep naming the
+    # newest image built from main.
+    text = WORKFLOW.read_text()
+    tag_lines = [line.strip() for line in text.splitlines() if ":main" in line and "IMAGE" in line]
+    assert tag_lines == [
+        "${{ github.ref == 'refs/heads/main' && format('{0}:main', env.IMAGE) || '' }}"
+    ]
+    assert "${{ env.IMAGE }}:${{ github.sha }}" in text
