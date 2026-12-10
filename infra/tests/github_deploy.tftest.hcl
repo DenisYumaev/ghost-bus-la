@@ -103,12 +103,23 @@ run "only_this_repositorys_main_branch_may_assume_the_role" {
       jsondecode(aws_iam_role.github_deploy.assume_role_policy).Statement[0].Condition
       == {
         StringEquals = {
-          "token.actions.githubusercontent.com:sub" = "repo:DenisYumaev/ghost-bus-la:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub" = "repo:DenisYumaev@153458646/ghost-bus-la@1454848228:ref:refs/heads/main"
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
       }
     )
     error_message = "Trust must be an exact match on this repository's main branch and the STS audience: no StringLike, no wildcard, no pull requests."
+  }
+
+  # GitHub's immutable subject format (owner@owner-id/name@repository-id). The name-only
+  # form is what AWS refused on the first run (2026-12-10), and it would also match a
+  # different account that later took over the old name.
+  assert {
+    condition = can(regex(
+      "^repo:[^@/:]+@[0-9]+/[^@/:]+@[0-9]+:ref:refs/heads/main$",
+      jsondecode(aws_iam_role.github_deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]
+    ))
+    error_message = "The subject must carry the owner and repository IDs, as GitHub writes it for this repository."
   }
 
   assert {
@@ -124,6 +135,28 @@ run "only_this_repositorys_main_branch_may_assume_the_role" {
     condition     = aws_iam_openid_connect_provider.github.client_id_list == toset(["sts.amazonaws.com"])
     error_message = "The provider must accept only tokens minted for AWS STS."
   }
+}
+
+# The variable itself refuses anything but the ID-bearing form, so a wildcard or the
+# name-only prefix can't be passed in from a tfvars file either.
+run "a_wildcard_prefix_is_refused" {
+  command = plan
+
+  variables {
+    github_sub_claim_prefix = "repo:DenisYumaev@153458646/*@1454848228"
+  }
+
+  expect_failures = [var.github_sub_claim_prefix]
+}
+
+run "a_name_only_prefix_is_refused" {
+  command = plan
+
+  variables {
+    github_sub_claim_prefix = "repo:DenisYumaev/ghost-bus-la"
+  }
+
+  expect_failures = [var.github_sub_claim_prefix]
 }
 
 run "the_role_can_only_run_a_command_on_the_vm" {

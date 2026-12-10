@@ -1,6 +1,6 @@
 # ADR-030: A merge to main deploys the app through GitHub OIDC and SSM Run Command
 
-- **Status:** Proposed (accepted when the owner approves the Terraform apply; until then the deploy job skips)
+- **Status:** Proposed. The owner approved the apply and it was made on 2026-12-10 (UTC); accepted once a deploy run succeeds with the corrected subject (see Evidence)
 - **Date:** 2026-11-30
 - **Supersedes:** nothing. Fills in infra spec section 6 ("GitHub Actions assumes the deploy role through OIDC"), which named the mechanism without its trust rule, its permissions, or what happens when two deploys overlap.
 - **Evidence:**
@@ -9,6 +9,7 @@
   - `terraform plan` on 2026-11-30: 5 to add (provider, role, inline policy, and two resources that make that policy the role's only one), 0 to change, 0 to destroy.
   - Branch protection on `main` on 2026-11-30: pull requests with the `python`, `infra` and `security` checks required; `enforce_admins` is off, so the owner can bypass it.
   - The repository is public, so its Actions logs are public.
+  - First run after the apply (2026-12-10, run 48458288233): AWS refused the token. CloudTrail recorded the subject GitHub sent, `repo:DenisYumaev@153458646/ghost-bus-la@1454848228:ref:refs/heads/main`, and GitHub's API reports the same prefix with `use_immutable_subject: true` (`gh api repos/DenisYumaev/ghost-bus-la/actions/oidc/customization/sub`). In this format the numeric owner and repository IDs follow each name; GitHub's REST documentation describes it as "a stable, repository-ID-based `sub` claim instead of the name-based format" (docs.github.com/en/rest/actions/oidc). Nothing was deployed. The trust policy below was changed to that subject before this ADR was accepted; `terraform plan` for that change on 2026-12-10: 0 to add, 1 to change (the role's trust policy), 0 to destroy.
 
 ## Context
 
@@ -18,7 +19,7 @@ Two terms. **OIDC** (OpenID Connect) here means: GitHub signs a short-lived toke
 
 ## Decision
 
-1. **Identity:** one IAM OIDC provider for `token.actions.githubusercontent.com` (audience `sts.amazonaws.com`) and one role, `ghost-bus-la-github-deploy`. Its trust policy is a single statement with `StringEquals` on the token's subject, `repo:DenisYumaev/ghost-bus-la:ref:refs/heads/main`, and on the audience. No wildcard.
+1. **Identity:** one IAM OIDC provider for `token.actions.githubusercontent.com` (audience `sts.amazonaws.com`) and one role, `ghost-bus-la-github-deploy`. Its trust policy is a single statement with `StringEquals` on the token's subject, `repo:DenisYumaev@153458646/ghost-bus-la@1454848228:ref:refs/heads/main` (GitHub's immutable format: `owner@owner-id/name@repository-id`), and on the audience. No wildcard.
 2. **Permissions:** `ssm:SendCommand` on the one instance and the `AWS-RunShellScript` document, and `ssm:GetCommandInvocation`. Nothing else: no S3, no Parameter Store, no EC2, no IAM. Terraform owns the role's policy lists exclusively (`aws_iam_role_policies_exclusive`, `aws_iam_role_policy_attachments_exclusive`), so a policy added by hand appears in the next plan as a removal.
 3. **Trigger:** a `deploy` job in the `api image` workflow, after `build`, on `main` only. It runs the same `scripts/deploy_app.py <sha>` as the laptop, with the instance ID from a repository variable and the role ARN from a repository secret (the ARN contains the account ID, which the repo doesn't publish). Changes to the files a deploy sends (`deploy/compose.app.yml`, `deploy/Caddyfile`, `deploy/remote-deploy-app.sh`, the deploy scripts) now also trigger the workflow, so every deployable change has an image tagged with its own SHA.
 4. **One deploy at a time, a running one never cancelled:** the job has its own concurrency group with `cancel-in-progress: false`, the workflow no longer cancels runs on `main`, and the VM-side script takes a lock: an atomic `mkdir` on `/run` (tmpfs, so a reboot clears it), taken over if its process is gone. Each deploy also runs from its own `mktemp` copy of the script.
@@ -58,9 +59,9 @@ Two terms. **OIDC** (OpenID Connect) here means: GitHub signs a short-lived toke
 - `make deploy-app` still works and is the fallback when GitHub is down. The VM lock makes the two safe together.
 - The job ends with a request to the public `/healthz`. The VM-side gate deliberately doesn't check the public URL, so a DNS or certificate problem turns the run red after a deploy that succeeded and wasn't rolled back. That's intended: it's the only check that sees what a rider's browser sees.
 - The job installs the whole locked workspace (`uv sync --all-packages --locked`) to run a script that needs two libraries. Those packages are the same hashes CI already runs on every pull request, but they do run in a job that can mint the token. Accepted for now; a deploy-only dependency group is the fix if the workspace grows riskier.
-- The role trusts the repository by name. If the GitHub account were renamed and the old name claimed by someone else, their `main` would match. AWS's trust policy can only test the token's subject and audience for this provider, so the mitigation is operational: never rename the account without changing `github_repository` first.
+- The role trusts the repository by name and by ID. GitHub documents the ID-based subject as stable, so if the account were renamed and someone else claimed the old name, their token would carry other IDs and be refused. The cost is the other direction: renaming or transferring the repository changes the subject, and deploys are refused until `github_sub_claim_prefix` is updated and applied (runbook, `deploy-failed`).
 - The spec's remaining CD steps aren't in this change: the smoke test with a fresh `data_as_of` (needs the pipeline on the VM), the canary alert (M3), and the `ops.deploy` row.
-- **`VERIFY`:** that GitHub's token for this repository carries exactly the subject `repo:DenisYumaev/ghost-bus-la:ref:refs/heads/main` (owner case included). Checked by the first real run after the apply; if AWS refuses the token, the run's error names the cause and nothing is deployed.
+- **`VERIFY` (answered 2026-12-10: no):** that GitHub's token for this repository carries exactly the subject `repo:DenisYumaev/ghost-bus-la:ref:refs/heads/main` (owner case included). The first real run was refused, as this item said it would be if the subject differed, and nothing was deployed. The subject is `repo:DenisYumaev@153458646/ghost-bus-la@1454848228:ref:refs/heads/main` (Evidence). A Terraform test now requires the ID-bearing form.
 
 ## Would change if
 
