@@ -244,6 +244,11 @@ def test_init_mail_main_refuses_a_bad_sender_before_asking_for_the_key(
 )
 def test_compose_reads_the_quoted_sender_literally(tmp_path: Path, sender: str) -> None:
     # The same two lines remote-deploy-app.sh writes. `config` only parses: no daemon, no network.
+    probe = subprocess.run(
+        ["docker", "compose", "version"], capture_output=True, check=False  # noqa: S607
+    )  # fmt: skip
+    if probe.returncode != 0:
+        pytest.skip("docker is installed without the compose plugin")
     env_file = tmp_path / ".env"
     env_file.write_text(
         "API_TAG=" + "a" * 40 + "\nAPI_DOMAIN=api.example.test\nSITE_DOMAIN=example.test\n"
@@ -254,15 +259,14 @@ def test_compose_reads_the_quoted_sender_literally(tmp_path: Path, sender: str) 
         ["docker", "compose", "-f", str(REPO / "deploy/compose.app.yml"),  # noqa: S607
          "--env-file", str(env_file), "config", "--format", "json"],
         capture_output=True, text=True, check=False,
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        # HOME stays: docker finds its compose plugin there. A variable in the environment
+        # would outrank the env file, so the two under test are removed.
+        env={k: v for k, v in os.environ.items() if k not in ("MAIL_FROM", "RESEND_API_KEY")},
     )  # fmt: skip
-    if (
-        result.returncode != 0
-        and "compose" in result.stderr
-        and "not a docker command" in result.stderr
-    ):
-        pytest.skip("docker is installed without the compose plugin")
     assert result.returncode == 0, result.stderr
     environment = json.loads(result.stdout)["services"]["api"]["environment"]
-    assert environment["GHOSTBUS_MAIL_FROM"] == sender
+    # `config` prints a literal dollar sign as `$$` so its output can be fed back in; a single
+    # `$HOME` here would mean the value had been interpolated.
+    assert environment["GHOSTBUS_MAIL_FROM"].replace("$$", "$") == sender
+    assert os.environ.get("HOME", "/no-home") not in environment["GHOSTBUS_MAIL_FROM"]
     assert environment["GHOSTBUS_RESEND_API_KEY"] == "re_abc-123"
