@@ -87,7 +87,8 @@ def test_upgrade_creates_the_account_tables_and_downgrade_removes_them(
     empty_db: Engine, database_url: str
 ) -> None:
     upgrade_to_head(database_url)
-    assert set(inspect(empty_db).get_table_names(schema="app")) == {
+    # A superset: later migrations add their own tables to the schema (0004: commute).
+    assert set(inspect(empty_db).get_table_names(schema="app")) >= {
         "users", "magic_link", "session",
     }  # fmt: skip
     upgrade_to_head(database_url)  # twice is a no-op
