@@ -471,6 +471,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected for now:** TanStack Query, React Hook Form and Zod for one email field and three requests (the web spec lists them; they arrive with the commute builder, where a multi-step form earns them). A `NEXT_PUBLIC_` variable for the API's address (the server component already knows it and passes it as a prop).
 - **Record:** web spec section 3 ("Sign-in pages as built"); `web/components/account/`; `web/lib/api/browser.ts`; quiz 060.
 
+### 15al. The commute table: rules the database enforces, and one it can't (M3)
+
+- **Decision:** `app.commute` stores one saved trip per row (line, direction, boarding stop, weekdays, a time window), and the table itself refuses a row that breaks the product's rules. The API validates the same rules first, to give a readable error; the constraints are the backstop for every other path to the table (a bug, a script, a future service).
+- **Local times as `time`, on purpose:** "07:15" means 07:15 at the rider's stop on every matching day. A `timestamptz` would pin it to one UTC offset and drift by an hour at each daylight-saving change (hard rule 5).
+- **A rule with no obvious SQL:** the days must be distinct. A CHECK can't contain a subquery, so "no duplicates" can't be written as a count of distinct values. Requiring the array to be strictly ascending gives the same guarantee with six comparisons, and a comparison with a missing element is NULL, which a CHECK accepts, so shorter arrays pass. A property test generates arbitrary day lists and checks the database accepts exactly the valid ones.
+- **The rule the table can't hold:** at most 10 commutes per rider is a fact about many rows, and a CHECK sees one. It goes in the repository, under a lock, or two requests at once could each count 9 and both insert.
+- **What "the same commute" means:** the unique key is rider, line, direction, stop and window. Days and label aren't in it, so a rider changes the days of a commute instead of saving a near-copy that would send two alerts for one cancellation.
+- **Least privilege:** the API role can read and write rows and can't alter the table; the pipeline role can't read it at all. A commute is where a person is at what time.
+- **Rejected:** storing days as a 7-bit number (compact and duplicate-free by construction, but the alerts spec matches with `= any(days_of_week)`, and a bitmask is unreadable in a query result); validating only in the API (every later writer would have to remember the rules).
+- **Record:** API spec section 6 ("As built, migration 0004"); `services/api/src/ghostbus_api/alembic/versions/0004_app_commute.py`; `services/api/tests/test_app_commutes.py`; quiz 061.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

@@ -28,6 +28,11 @@ def downgrade_to_base(database_url: str) -> None:
     command.downgrade(_config(database_url), "base")
 
 
+def downgrade_to(database_url: str, revision: str) -> None:
+    """Step back to one revision. For tests that prove a migration undoes only itself."""
+    command.downgrade(_config(database_url), revision)
+
+
 def main() -> None:
     """`python -m ghostbus_api.migrations`: upgrade $GHOSTBUS_DATABASE_URL to head (make migrate).
 
