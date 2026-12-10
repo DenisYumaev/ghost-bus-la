@@ -61,6 +61,8 @@ DNS: `<domain>` and `www` point at Vercel; `api.<domain>` points at the Elastic 
 | Database password, session and unsubscribe signing keys, email provider API key, heartbeat URL | SSM Parameter Store → environment at container start |
 | Vercel and registry tokens | GitHub Actions secrets |
 
+**Email (ADR-032), as built 2026-12-09:** two parameters under `/ghost-bus-la/mail/`: `resend-api-key` (SecureString) and `from` (the From header). `make init-mail FROM='Name <address>'` asks for the key without echoing it and writes both; running it again rotates the key. The app deploy reads them on the VM with the instance role and passes them to the API container. Both are optional: without the key the deploy succeeds and sign-in stays off (ADR-018 decision 4). A key without a sender, a value that could break out of the `.env` file, or an SSM failure other than "no such parameter" stops the deploy before any container changes.
+
 Rules: no secret in the repo, in Terraform files, in logs, or in a chat. `gitleaks` runs in pre-commit and CI. Rotate anything that is ever exposed, immediately, and write an incident note.
 
 ## 5. CI (GitHub Actions)

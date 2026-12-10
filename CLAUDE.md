@@ -88,6 +88,7 @@ make openapi  # regenerate services/api/openapi.json and web/lib/api/schema.ts a
 make web-check  # the web app's CI checks: generated types, eslint, tsc, prettier, vitest
 make web-dev  # Next.js dev server against $GHOSTBUS_API_URL
 make init-secrets  # once: database passwords into SSM /ghost-bus-la/db/ (never printed)
+make init-mail FROM='Name <a@b>'  # the Resend key (asked for, never shown) and the From header into SSM /ghost-bus-la/mail/; rerun to rotate
 make deploy-app SHA=<sha>  # Postgres, API, Caddy on the VM over SSM; health-gated with rollback; never touches ingest (CI runs the same on merge once ADR-030 is applied)
 make publish-vm  # publish data/ghostbus.duckdb into the VM's Postgres as `pipeline`, over an SSM tunnel (needs session-manager-plugin)
 make publish  # serving tables from data/ghostbus.duckdb into $GHOSTBUS_DATABASE_URL (ARGS=--force)

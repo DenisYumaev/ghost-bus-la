@@ -30,9 +30,33 @@ case "$sub" in
 esac
 exit 0
 """
-FAKE_AWS = (
-    '#!/usr/bin/env bash\n[ -n "${EMPTY_SECRET:-}" ] && exit 0\necho "s3cr3t-$RANDOM-value"\n'
-)
+# The database passwords always exist. The two mail parameters follow MAIL: unset means SSM
+# has neither (ParameterNotFound, as the real CLI reports it), "both" or "key-only" set them,
+# "denied" is any other failure. MAIL_FROM overrides the From value.
+FAKE_AWS = r"""#!/usr/bin/env bash
+name=""
+while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
+not_found() {
+  echo "An error occurred (ParameterNotFound) when calling the GetParameter operation: " >&2
+  exit 254
+}
+case "$name" in
+  /ghost-bus-la/mail/resend-api-key)
+    case "${MAIL:-}" in
+      both|key-only) echo "${MAIL_KEY:-re_M41lK3y_value}" ;;
+      denied) echo "An error occurred (AccessDeniedException)" >&2; exit 254 ;;
+      *) not_found ;;
+    esac ;;
+  /ghost-bus-la/mail/from)
+    case "${MAIL:-}" in
+      both) echo "${MAIL_FROM:-LA Bus Reliability <signin@mail.example.test>}" ;;
+      *) not_found ;;
+    esac ;;
+  *)
+    [ -n "${EMPTY_SECRET:-}" ] && exit 0
+    echo "s3cr3t-$RANDOM-value" ;;
+esac
+"""
 FAKE_OK = "#!/usr/bin/env bash\necho 200\n"
 
 
@@ -164,3 +188,65 @@ def test_the_lock_lives_on_tmpfs_so_a_reboot_clears_it() -> None:
     """A lock on the persistent disk would outlive a reboot, and its pid would then usually
     belong to an unrelated process, blocking every deploy. /run is cleared at boot."""
     assert "LOCK=${DEPLOY_LOCK:-/run/ghost-bus-la-app-deploy.lock}" in SCRIPT.read_text()
+
+
+# Mail settings (ADR-032 decision 7): optional, read from SSM like the passwords.
+
+
+def env_values(tmp_path: Path) -> dict[str, str]:
+    lines = (tmp_path / "app/.env").read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines)
+
+
+def test_without_mail_parameters_the_deploy_succeeds_and_sign_in_stays_off(tmp_path: Path) -> None:
+    result = run(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = env_values(tmp_path)
+    assert values["RESEND_API_KEY"] == ""
+    assert values["MAIL_FROM"] == "''"
+    assert "sign-in email stays off" in result.stdout
+
+
+def test_mail_parameters_reach_the_env_file_and_never_the_output(tmp_path: Path) -> None:
+    result = run(tmp_path, MAIL="both")
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = env_values(tmp_path)
+    assert values["RESEND_API_KEY"] == "re_M41lK3y_value"
+    # Single-quoted: the value has spaces and angle brackets, and compose reads it literally.
+    assert values["MAIL_FROM"] == "'LA Bus Reliability <signin@mail.example.test>'"
+    assert "re_M41lK3y" not in result.stdout + result.stderr
+    assert "sign-in email stays off" not in result.stdout
+
+
+def test_a_key_without_a_sender_stops_the_deploy_before_anything_starts(tmp_path: Path) -> None:
+    result = run(tmp_path, MAIL="key-only")
+    assert result.returncode == 1
+    assert "/ghost-bus-la/mail/from" in result.stdout
+    assert not calls(tmp_path, "pull")
+    assert "re_M41lK3y" not in result.stdout + result.stderr
+
+
+def test_an_ssm_failure_other_than_not_found_stops_the_deploy(tmp_path: Path) -> None:
+    # An outage or a lost permission must not quietly turn sign-in off for every rider.
+    result = run(tmp_path, MAIL="denied")
+    assert result.returncode == 1
+    assert "could not read /ghost-bus-la/mail/resend-api-key" in result.stdout
+    assert not calls(tmp_path, "pull")
+
+
+@pytest.mark.parametrize("sender", ["Evil' X=1 <a@example.test>", "two\nlines <a@example.test>"])
+def test_a_sender_that_could_break_out_of_its_quotes_is_refused(
+    tmp_path: Path, sender: str
+) -> None:
+    result = run(tmp_path, MAIL="both", MAIL_FROM=sender)
+    assert result.returncode == 1
+    assert "From value" in result.stdout
+    assert not calls(tmp_path, "pull")
+
+
+def test_a_key_with_unexpected_characters_is_refused(tmp_path: Path) -> None:
+    result = run(tmp_path, MAIL="both", MAIL_KEY="re_abc def")
+    assert result.returncode == 1
+    assert "key" in result.stdout
+    assert "re_abc" not in result.stdout + result.stderr
+    assert not calls(tmp_path, "pull")

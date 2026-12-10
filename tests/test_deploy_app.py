@@ -11,6 +11,7 @@ import httpx
 import pytest
 from botocore.stub import ANY, Stubber
 from deploy_app import API_REPO, SITE_DOMAIN, build_commands, deploy, resolve_instance_id
+from init_mail import FROM_NAME, KEY_NAME, check, store
 from init_secrets import NAMES, PREFIX, ensure
 
 SHA = "dd166b2524d2dde37e662e7e024a2bfe29f88474"
@@ -146,3 +147,56 @@ def test_caddy_bounds_request_bodies_and_trusts_no_forwarded_headers() -> None:
     ]
     assert "max_size 64KB" in directives
     assert not any(d.startswith("trusted_proxies") for d in directives)
+
+
+def test_the_api_gets_its_mail_settings_with_empty_defaults() -> None:
+    # Empty means "no mailer": the API starts and answers 503 for a link request (ADR-018).
+    compose = (REPO / "deploy/compose.app.yml").read_text()
+    assert "GHOSTBUS_RESEND_API_KEY: ${RESEND_API_KEY:-}" in compose
+    assert "GHOSTBUS_MAIL_FROM: ${MAIL_FROM:-}" in compose
+    # Never the development mailer in production.
+    assert "GHOSTBUS_MAIL_DIR" not in compose
+
+
+SENDER = "LA Bus Reliability <signin@mail.example.test>"
+
+
+def test_init_mail_stores_the_key_encrypted_and_the_sender_plain(ssm: tuple[Any, Stubber]) -> None:
+    client, stub = ssm
+    stub.add_response(
+        "put_parameter", {"Version": 1},
+        {"Name": KEY_NAME, "Value": "re_abc-123", "Type": "SecureString", "Overwrite": True,
+         "Description": ANY},
+    )  # fmt: skip
+    stub.add_response(
+        "put_parameter", {"Version": 1},
+        {"Name": FROM_NAME, "Value": SENDER, "Type": "String", "Overwrite": True,
+         "Description": ANY},
+    )  # fmt: skip
+    assert store(client, "re_abc-123", SENDER) == [KEY_NAME, FROM_NAME]
+    stub.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(
+    ("key", "sender"),
+    [
+        ("", SENDER),
+        ("re_abc def", SENDER),
+        ("re_abc\n", SENDER),
+        ("re_abc", ""),
+        ("re_abc", "no address here"),
+        ("re_abc", "Evil' X=1 <a@example.test>"),
+        ("re_abc", "Two\nLines <a@example.test>"),
+        ("re_abc", "Unclosed <a@example.test"),
+    ],
+)
+def test_init_mail_refuses_values_the_deploy_would_refuse(
+    key: str, sender: str, ssm: tuple[Any, Stubber]
+) -> None:
+    client, _ = ssm  # no responses queued: any call to SSM would fail the test
+    with pytest.raises(ValueError, match=r"key|FROM"):
+        store(client, key, sender)
+
+
+def test_init_mail_accepts_a_bare_address() -> None:
+    check("re_abc", "signin@mail.example.test")
