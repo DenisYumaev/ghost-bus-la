@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 import pytest
-from ghostbus_api import main
+from ghostbus_api import mail, main
 from ghostbus_api.mail import (
     FileMailer,
     MailPermanentError,
@@ -68,7 +68,7 @@ def test_a_send_is_one_authenticated_json_post_and_returns_the_providers_id() ->
     assert str(request.url) == "https://api.resend.com/emails"
     assert request.headers["authorization"] == f"Bearer {KEY}"
     # Resend answers 403 to a request with no User-Agent (its API introduction).
-    assert request.headers["user-agent"]
+    assert request.headers["user-agent"] == mail.USER_AGENT
     assert body(request) == {
         "from": SENDER,
         "to": ["rider@example.org"],
@@ -123,9 +123,8 @@ def test_an_alert_sends_its_key_and_its_html_part() -> None:
         # Not JSON at all (a proxy's error page): by status alone.
         (httpx.Response(502, text="<html>bad gateway</html>"), MailTemporaryError),
         (httpx.Response(404, text="not found"), MailPermanentError),
-        # A success with no id can't be recorded as sent.
-        (httpx.Response(200, json={"unexpected": True}), MailTemporaryError),
-        (httpx.Response(200, text="ok"), MailTemporaryError),
+        # Anything that isn't an httpx error still arrives as a MailError.
+        (RuntimeError("client has been closed"), MailPermanentError),
     ],
 )
 def test_each_failure_is_sorted_into_retry_or_give_up(
@@ -158,7 +157,7 @@ def test_an_error_names_the_status_and_the_providers_code_and_nothing_personal()
     with pytest.raises(MailPermanentError) as raised:
         mailer(provider).send(MESSAGE)
 
-    shown = f"{raised.value} {raised.value!r} {raised.value.__cause__!r}"
+    shown = f"{raised.value} {raised.value!r}"
     assert "422" in shown
     assert "validation_error" in shown
     assert "rider@example.org" not in shown
@@ -172,10 +171,45 @@ def test_a_network_error_keeps_only_its_class() -> None:
     provider = Provider(httpx.ConnectError(f"cannot reach host for rider@example.org {KEY}"))
     with pytest.raises(MailTemporaryError) as raised:
         mailer(provider).send(MESSAGE)
-    shown = f"{raised.value} {raised.value!r} {raised.value.__cause__!r}"
+    shown = f"{raised.value} {raised.value!r}"
+    # The httpx error holds the request (address, link, key): it must not stay attached.
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
     assert "ConnectError" in shown
     assert "rider@example.org" not in shown
     assert KEY not in shown
+
+
+@pytest.mark.parametrize(
+    "answer", [httpx.Response(200, json={"unexpected": True}), httpx.Response(202, text="ok")]
+)
+def test_a_success_without_an_id_still_counts_as_sent(answer: httpx.Response) -> None:
+    # The provider accepted it. Reporting a failure would withdraw a link that is on its way.
+    assert mailer(Provider(answer)).send(MESSAGE) == mail.UNKNOWN_ID
+
+
+@pytest.mark.parametrize("key", ["", "k" * 257, "clé"])
+def test_a_key_the_provider_would_refuse_never_leaves(key: str) -> None:
+    provider = Provider(ok())
+    with pytest.raises(MailPermanentError) as raised:
+        mailer(provider).send(
+            Message(to="a@example.org", subject="s", text="t", idempotency_key=key)
+        )
+    assert raised.value.code == "invalid_idempotency_key"
+    assert provider.requests == []
+
+
+def test_the_longest_allowed_key_is_sent() -> None:
+    provider = Provider(ok())
+    mailer(provider).send(
+        Message(to="a@example.org", subject="s", text="t", idempotency_key="k" * 256)
+    )
+    assert len(provider.requests) == 1
+
+
+def test_each_phase_of_a_request_is_bounded() -> None:
+    assert mail.TIMEOUT.connect == 5.0
+    assert mail.TIMEOUT.read == mail.TIMEOUT.write == mail.TIMEOUT.pool == 10.0
 
 
 def test_the_key_and_the_message_body_stay_out_of_reprs() -> None:
@@ -242,6 +276,11 @@ def test_a_key_without_a_sender_stops_the_app() -> None:
         main.build_mailer(settings(resend_api_key=KEY))
 
 
+def test_a_sender_without_a_key_is_no_mailer() -> None:
+    # The data endpoints must start; sign-in answers 503 (ADR-018 decision 4).
+    assert main.build_mailer(settings(mail_from=SENDER)) is None
+
+
 def test_two_mailers_configured_stops_the_app(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="both"):
         main.build_mailer(settings(resend_api_key=KEY, mail_from=SENDER, mail_dir=str(tmp_path)))
@@ -259,8 +298,12 @@ def test_mail_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch
     assert loaded.resend_api_key == KEY
     assert loaded.mail_from == SENDER
 
-    # An empty variable (compose passes "" when the parameter doesn't exist) is "not set".
-    monkeypatch.setenv("GHOSTBUS_RESEND_API_KEY", "")
+    # A pasted value often ends in a newline; an httpx header would refuse it at send time.
+    monkeypatch.setenv("GHOSTBUS_RESEND_API_KEY", f" {KEY}\n")
+    assert from_env().resend_api_key == KEY
+
+    # An empty or blank variable (compose passes "" when the parameter doesn't exist) is unset.
+    monkeypatch.setenv("GHOSTBUS_RESEND_API_KEY", " ")
     monkeypatch.setenv("GHOSTBUS_MAIL_FROM", "")
     assert from_env().resend_api_key is None
     assert from_env().mail_from is None

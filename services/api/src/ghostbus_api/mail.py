@@ -22,9 +22,14 @@ import httpx
 RESEND_URL = "https://api.resend.com/emails"
 # Resend answers 403 to a request without a User-Agent.
 USER_AGENT = "la-bus-reliability-api"
-# Connect, send, wait for the answer: bounded, because a sign-in request holds a worker thread
-# while it waits (ADR-013).
-TIMEOUT_S = 10.0
+# Bounded, because a sign-in request holds a worker thread while it waits (ADR-013). httpx
+# applies a timeout to each phase, not to the whole request: 5 s to connect, then 10 s each to
+# send and to wait for the answer, so about 25 s at the very worst.
+TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+# Resend's limit for an idempotency key.
+MAX_KEY_LENGTH = 256
+# Returned when the provider accepted a message but its answer named no id.
+UNKNOWN_ID = "unknown"
 
 # Refusals worth another attempt later: timeouts, conflicts with a request still running,
 # rate and quota limits. Every 5xx is too.
@@ -116,7 +121,7 @@ class ResendMailer:
         # and no generated repr.
         self._client = httpx.Client(
             headers={"Authorization": f"Bearer {api_key}", "User-Agent": USER_AGENT},
-            timeout=TIMEOUT_S,
+            timeout=TIMEOUT,
             transport=transport,
         )
 
@@ -134,13 +139,22 @@ class ResendMailer:
             body["html"] = message.html
         headers = {}
         if message.idempotency_key is not None:
-            headers["Idempotency-Key"] = message.idempotency_key
+            key = message.idempotency_key
+            if not key.isascii() or not 0 < len(key) <= MAX_KEY_LENGTH:
+                raise MailPermanentError(0, "invalid_idempotency_key")
+            headers["Idempotency-Key"] = key
+        # Only the failure's class name leaves the except block, and the error is raised after
+        # it: the original exception holds the request (the address, the link, the key), and
+        # raising inside the block would keep it attached as the new error's context.
+        failed: MailError | None = None
         try:
             response = self._client.post(RESEND_URL, json=body, headers=headers)
         except httpx.HTTPError as error:
-            # The class only. `from None` drops the original, whose text and request could
-            # carry the address or the key into a traceback.
-            raise MailTemporaryError(0, type(error).__name__) from None
+            failed = MailTemporaryError(0, type(error).__name__)
+        except Exception as error:
+            failed = MailPermanentError(0, type(error).__name__)
+        if failed is not None:
+            raise failed
         if response.is_success:
             return self._message_id(response)
         raise self._refusal(response)
@@ -152,9 +166,10 @@ class ResendMailer:
         except (ValueError, KeyError, TypeError):
             message_id = None
         if not isinstance(message_id, str) or not message_id:
-            # Accepted, perhaps, but there is nothing to record. An alert retries with its
-            # idempotency key, so a message that did go out isn't sent twice.
-            raise MailTemporaryError(response.status_code, "no_message_id")
+            # A 2xx is the provider accepting the message. Calling it a failure would withdraw
+            # a sign-in link that is on its way, and an alert's retry would replay this same
+            # answer until the row went dead. So it counts as sent, with a placeholder id.
+            return UNKNOWN_ID
         return message_id
 
     @staticmethod

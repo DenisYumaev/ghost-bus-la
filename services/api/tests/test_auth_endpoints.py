@@ -12,7 +12,7 @@ import psycopg.errors
 import pytest
 from fastapi.testclient import TestClient
 from ghostbus_api import db as db_module
-from ghostbus_api.mail import MailQuotaError, MailTemporaryError, Message
+from ghostbus_api.mail import MailPermanentError, MailQuotaError, MailTemporaryError, Message
 from ghostbus_api.main import create_app
 from ghostbus_api.migrations import downgrade_to_base, upgrade_to_head
 from ghostbus_api.repos import accounts
@@ -375,6 +375,28 @@ def test_a_used_up_quota_is_logged_as_an_error(
     assert "daily_quota_exceeded" in record.getMessage()
     assert EMAIL not in caplog.text
     assert count(db, "magic_link") == 0
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "missing_api_key"), (403, "invalid_api_key")])
+def test_a_rejected_key_is_logged_as_an_error(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture,
+    status: int, code: str,
+) -> None:  # fmt: skip
+    # Like a used-up quota, it fails every rider's sign-in until someone fixes it.
+    outbox.failure = MailPermanentError(status, code)
+    assert ask(client).status_code == 503
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "ERROR"
+    assert code in record.getMessage()
+
+
+def test_one_refused_address_is_only_a_warning(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    outbox.failure = MailPermanentError(422, "validation_error")
+    assert ask(client).status_code == 503
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "WARNING"
 
 
 def deadlock_once(real: Any) -> Any:

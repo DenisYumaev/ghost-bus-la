@@ -23,9 +23,9 @@ def los_angeles_today() -> date:
 
 def build_mailer(settings: Settings) -> Mailer | None:
     """The mailer the environment configures, or None when sign-in email isn't set up (the
-    public data endpoints must start regardless; ADR-018 decision 4). A half-configured or
-    doubly configured mailer stops the app: guessing which was meant could send real riders'
-    links to a file, or nowhere."""
+    public data endpoints must start regardless; ADR-018 decision 4). A key without a sender,
+    or two mailers at once, stops the app: guessing which was meant could send real riders'
+    links to a file, or nowhere. A sender without a key is simply no mailer."""
     if settings.resend_api_key is not None and settings.mail_dir is not None:
         raise RuntimeError(
             "both GHOSTBUS_RESEND_API_KEY and GHOSTBUS_MAIL_DIR are set: choose one mailer"
