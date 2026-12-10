@@ -12,7 +12,7 @@ import psycopg.errors
 import pytest
 from fastapi.testclient import TestClient
 from ghostbus_api import db as db_module
-from ghostbus_api.mail import Message
+from ghostbus_api.mail import MailPermanentError, MailQuotaError, MailTemporaryError, Message
 from ghostbus_api.main import create_app
 from ghostbus_api.migrations import downgrade_to_base, upgrade_to_head
 from ghostbus_api.repos import accounts
@@ -38,17 +38,21 @@ class Outbox:
     def __init__(self) -> None:
         self.sent: list[Message] = []
         self.broken = False
+        self.failure: Exception | None = None
         self.database: Engine | None = None
         self.links_committed_at_send: list[int] = []
 
-    def send(self, message: Message) -> None:
+    def send(self, message: Message) -> str:
         if self.database is not None:
             # A separate connection sees only committed rows: the link must already be there.
             self.links_committed_at_send.append(count(self.database, "magic_link"))
+        if self.failure is not None:
+            raise self.failure
         if self.broken:
             # A provider's error may quote the recipient; the API must not log it.
             raise ConnectionError(f"provider down while sending to {message.to}")
         self.sent.append(message)
+        return f"fake-{len(self.sent)}"
 
     def token(self) -> str:
         return self.sent[-1].text.split("#token=")[1].split()[0]
@@ -345,6 +349,54 @@ def test_an_email_that_could_not_be_sent_is_a_503_and_uses_up_no_limit(
     assert ask(client).status_code == 202  # not a quiet refusal: this one is really sent
     assert len(outbox.sent) == 1
     assert outbox.token() not in caplog.text
+
+
+def test_a_provider_refusal_is_logged_with_its_status_and_code(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    outbox.failure = MailTemporaryError(503, "service_unavailable")
+    assert ask(client).status_code == 503
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "WARNING"
+    assert "status 503, service_unavailable" in record.getMessage()
+    assert count(db, "magic_link") == 0
+
+
+def test_a_used_up_quota_is_logged_as_an_error(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Every sign-in fails until the quota resets, so this one must reach the owner (ADR-032).
+    outbox.failure = MailQuotaError(429, "daily_quota_exceeded")
+    response = ask(client)
+    assert response.status_code == 503
+    assert response.json()["title"] == "The sign-in email could not be sent"
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "ERROR"
+    assert "daily_quota_exceeded" in record.getMessage()
+    assert EMAIL not in caplog.text
+    assert count(db, "magic_link") == 0
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "missing_api_key"), (403, "invalid_api_key")])
+def test_a_rejected_key_is_logged_as_an_error(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture,
+    status: int, code: str,
+) -> None:  # fmt: skip
+    # Like a used-up quota, it fails every rider's sign-in until someone fixes it.
+    outbox.failure = MailPermanentError(status, code)
+    assert ask(client).status_code == 503
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "ERROR"
+    assert code in record.getMessage()
+
+
+def test_one_refused_address_is_only_a_warning(
+    client: TestClient, outbox: Outbox, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    outbox.failure = MailPermanentError(422, "validation_error")
+    assert ask(client).status_code == 503
+    (record,) = [r for r in caplog.records if "sign-in email not sent" in r.getMessage()]
+    assert record.levelname == "WARNING"
 
 
 def deadlock_once(real: Any) -> Any:

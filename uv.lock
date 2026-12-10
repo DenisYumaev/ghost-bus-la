@@ -509,6 +509,7 @@ source = { editable = "services/api" }
 dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "sqlalchemy" },
@@ -518,13 +519,13 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ghostbus-publish" },
-    { name = "httpx" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "sqlalchemy", specifier = ">=2.0" },
@@ -532,10 +533,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "ghostbus-publish", editable = "services/publish" },
-    { name = "httpx", specifier = ">=0.27" },
-]
+dev = [{ name = "ghostbus-publish", editable = "services/publish" }]
 
 [[package]]
 name = "ghostbus-core"

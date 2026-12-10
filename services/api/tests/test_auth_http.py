@@ -32,8 +32,9 @@ class Outbox:
     def __init__(self) -> None:
         self.sent: list[Message] = []
 
-    def send(self, message: Message) -> None:
+    def send(self, message: Message) -> str:
         self.sent.append(message)
+        return f"fake-{len(self.sent)}"
 
 
 def client(mailer: Any = None, **overrides: Any) -> TestClient:
