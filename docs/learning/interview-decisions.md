@@ -435,6 +435,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Guard on the gate:** in the gated run a skipped test is a failure (root `conftest.py`). The suite sits 11 points above the floor, so without that a whole block of database tests could start skipping and the gate would still pass.
 - **Record:** `Makefile` (`test`, `test-integration`); `conftest.py`; infra spec section 5; quiz 057. Numbers are from both targets run on 2026-12-04 (PR #69's description has the pytest summaries).
 
+### 15ai. The advance-notice gate: a decision rule set before the data (M1; ADR-033)
+
+- **Decision:** announced-cancellation alerts stay the primary feature. The rule was written before any data existed: if the median advance notice (scheduled first-stop departure minus the first fetch showing the cancellation) is under 10 minutes, alerts become secondary. It came out at 30.5 minutes over 712 cancellations on 15 service dates.
+- **Why keep to the rule:** a threshold chosen in advance is the only kind that can tell you something you didn't want to hear. Changing the statistic after seeing the result, in either direction, turns a test into a justification.
+- **Why the pass is narrow:** the distribution is two groups, not one hump. Trips canceled outright are announced a median of 113 minutes ahead; trips canceled after a bus was already running (254 of 712) are announced after the start. A median between two groups moves with the mix: on 8 of 15 days it was under 10 minutes, and two bad days hold half the cancellations.
+- **The interval:** cancellations on one day share causes, so the 712 aren't independent. Resampling whole service dates (a cluster bootstrap) gives 3.0 to 56.0 minutes for the median. Resampling single cancellations instead gives 20 to 44: tighter, and wrong, because it treats one bad day's 247 cancellations as 247 independent facts.
+- **The better measure:** riders don't all board at the first stop, and the detector matches on the rider's own stop. Over every stop of every canceled trip, the announcement came in time to send an alert for 83% and with 10 minutes to spare for 78%. It was computed after seeing the data, so it supports the decision and isn't the test.
+- **What it changes:** product copy never promises warning time; the share of alerts suppressed as `too_late` is the live version of the gate; the measurement is repeated at 28 service dates.
+- **Rejected:** demoting alerts on the per-day medians (counts a day with 4 cancellations the same as one with 247); dropping late announcements at the source (loses downstream riders, whom `too_late` already sorts per stop).
+- **Record:** ADR-033; `docs/research/advance-notice.md`; `scripts/research_advance_notice.py`; quiz 058.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

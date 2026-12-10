@@ -74,6 +74,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#65](https://github.com/DenisYumaev/ghost-bus-la/pull/65) | M3: sign-in endpoints (cookie, origin check, CORS; ADR-009, 010, 018) | [ ] [055](quizzes/055-signin-endpoints.md) | [ ] | n/a | n/a |
 | [#68](https://github.com/DenisYumaev/ghost-bus-la/pull/68) | Decisions: withdrawal rule (ADR-031), Resend (ADR-032), JS budget 180 KB | [ ] [056](quizzes/056-withdrawal-rule-and-resend.md) | [ ] | n/a | n/a |
 | [#69](https://github.com/DenisYumaev/ghost-bus-la/pull/69) | Coverage floor measured over the whole suite, with Postgres | [ ] [057](quizzes/057-coverage-with-postgres.md) | [ ] | n/a | n/a |
+| [#70](https://github.com/DenisYumaev/ghost-bus-la/pull/70) | The advance-notice gate (ADR-033): alerts stay primary | [ ] [058](quizzes/058-advance-notice-gate.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
