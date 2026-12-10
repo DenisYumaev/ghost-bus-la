@@ -1,0 +1,131 @@
+"use client";
+
+/**
+ * The account page's content: who is signed in, sign out, delete the account; the sign-in form
+ * when nobody is. Commutes and alert history join it as they are built (web spec section 3).
+ * It renders in the browser because only the browser holds the session cookie (ADR-009).
+ */
+import { useEffect, useState } from "react";
+
+import { call } from "@/lib/api/browser";
+import type { Schemas } from "@/lib/api/client";
+import { t } from "@/lib/messages";
+
+import { SignInForm } from "./SignInForm";
+
+type State =
+  | { step: "loading" }
+  | { step: "signedOut"; notice?: "deleted" }
+  | { step: "unavailable" }
+  | { step: "signedIn"; email: string; confirming: boolean; busy: boolean; failed: boolean };
+
+const button = "min-h-11 rounded border border-border px-4 font-medium disabled:opacity-60";
+
+export function Account({ apiUrl }: { apiUrl: string }) {
+  const [state, setState] = useState<State>({ step: "loading" });
+
+  // Bumped by "Try again": the effect below asks the API again.
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    // If the component goes away or a newer attempt starts, this answer is dropped.
+    let current = true;
+    void call<Schemas["Me"]>(apiUrl, "GET", "/v1/me").then((outcome) => {
+      if (!current) return;
+      if (outcome.ok) {
+        setState({
+          step: "signedIn", email: outcome.data.email, confirming: false, busy: false, failed: false,
+        }); // prettier-ignore
+      } else if (outcome.status === 401) setState({ step: "signedOut" });
+      else setState({ step: "unavailable" });
+    });
+    return () => {
+      current = false;
+    };
+  }, [apiUrl, attempt]);
+
+  function retry() {
+    setState({ step: "loading" });
+    setAttempt((n) => n + 1);
+  }
+
+  if (state.step === "loading") return <p role="status">{t("loading")}</p>;
+  if (state.step === "unavailable") {
+    return (
+      <div role="alert" className="space-y-3">
+        <p>{t("account.unavailable")}</p>
+        <button type="button" className={button} onClick={retry}>
+          {t("account.retry")}
+        </button>
+      </div>
+    );
+  }
+  if (state.step === "signedOut") {
+    return (
+      <div className="space-y-4">
+        {state.notice === "deleted" && <p role="status">{t("account.deleted")}</p>}
+        <SignInForm apiUrl={apiUrl} />
+      </div>
+    );
+  }
+
+  const signedIn = state;
+  /** Sign out or delete. A 401 means the session was already gone, which is the same result. */
+  async function leave(method: "POST" | "DELETE", path: "/v1/auth/logout" | "/v1/me") {
+    setState({ ...signedIn, busy: true, failed: false });
+    const outcome = await call(apiUrl, method, path);
+    if (outcome.ok) {
+      setState({ step: "signedOut", notice: method === "DELETE" ? "deleted" : undefined });
+    } else if (outcome.status === 401) setState({ step: "signedOut" });
+    else setState({ ...signedIn, busy: false, failed: true });
+  }
+
+  return (
+    <div className="space-y-4">
+      <p>{t("account.signedInAs", { email: state.email })}</p>
+      {state.failed && <p role="alert">{t("account.failed")}</p>}
+      {state.confirming ? (
+        <div className="space-y-3 rounded border border-border p-3">
+          <p>{t("account.deleteWarning")}</p>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              className={button}
+              disabled={state.busy}
+              onClick={() => void leave("DELETE", "/v1/me")}
+            >
+              {t("account.deleteConfirm")}
+            </button>
+            <button
+              type="button"
+              className={button}
+              disabled={state.busy}
+              onClick={() => setState({ ...signedIn, confirming: false, failed: false })}
+            >
+              {t("account.deleteCancel")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            className={button}
+            disabled={state.busy}
+            onClick={() => void leave("POST", "/v1/auth/logout")}
+          >
+            {t("account.signOut")}
+          </button>
+          <button
+            type="button"
+            className={button}
+            disabled={state.busy}
+            onClick={() => setState({ ...signedIn, confirming: true, failed: false })}
+          >
+            {t("account.delete")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
