@@ -78,6 +78,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#72](https://github.com/DenisYumaev/ghost-bus-la/pull/72) | M3: the Resend email adapter (ADR-032) | [ ] [059](quizzes/059-resend-adapter.md) | [ ] | n/a | n/a |
 | [#74](https://github.com/DenisYumaev/ghost-bus-la/pull/74) | M3: web sign-in pages (`/account`, `/auth/verify`) | [ ] [060](quizzes/060-web-signin.md) | [ ] | n/a | n/a |
 | [#79](https://github.com/DenisYumaev/ghost-bus-la/pull/79) | M3: the commute table (migration 0004) | [ ] [061](quizzes/061-commute-table.md) | [ ] | n/a | n/a |
+| [#81](https://github.com/DenisYumaev/ghost-bus-la/pull/81) | Ingest replaces a silent connection (incident 2026-12-25) | [ ] [062](quizzes/062-silent-connection.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 

@@ -38,9 +38,20 @@ def fixture_frames(name: str = "trip_updates_45s.jsonl.gz") -> list[bytes]:
 class FakeMetro:
     """Replays frames in a loop like Metro does; records what clients sent and when."""
 
-    def __init__(self, frames: list[bytes], drop_after: int | None = None) -> None:
+    def __init__(
+        self,
+        frames: list[bytes],
+        drop_after: int | None = None,
+        silent_after: int | None = None,
+        silent_connections: int = 1,
+    ) -> None:
         self.frames = frames
         self.drop_after = drop_after  # close the first connection after this many frames
+        # Stop sending after this many frames but keep the connection open, as Metro's server
+        # did for whole days in December 2026. Applies to the first `silent_connections`
+        # connections; later ones replay normally.
+        self.silent_after = silent_after
+        self.silent_connections = silent_connections
         self.connections = 0
         self.max_concurrent = 0
         self.active = 0
@@ -51,10 +62,18 @@ class FakeMetro:
         self.active += 1
         self.max_concurrent = max(self.max_concurrent, self.active)
         self.user_agents.append(ws.request.headers.get("User-Agent", "") if ws.request else "")
+        number = self.connections
         try:
             sent = 0
             while True:
                 for frame in self.frames:
+                    if (
+                        self.silent_after is not None
+                        and number <= self.silent_connections
+                        and sent >= self.silent_after
+                    ):
+                        await ws.wait_closed()  # open, answering pings, sending nothing
+                        return
                     await ws.send(frame, text=True)  # a text frame, as Metro sends
                     sent += 1
                     if (

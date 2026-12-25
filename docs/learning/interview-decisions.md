@@ -483,6 +483,16 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** storing days as a 7-bit number (compact and duplicate-free by construction, but the alerts spec matches with `= any(days_of_week)`, and a bitmask is unreadable in a query result); validating only in the API (every later writer would have to remember the rules).
 - **Record:** API spec section 6 ("As built, migration 0004"); `services/api/src/ghostbus_api/alembic/versions/0004_app_commute.py`; `services/api/tests/test_app_commutes.py`; quiz 061.
 
+### 15am. A connection that is open but silent (incident, 2026-12-25)
+
+- **What happened:** for about two weeks in December, Metro's server intermittently kept our WebSocket connections open, answering keepalive pings, while sending no data. Ingest waited on `recv()` with no time limit, so it never replaced them. About 7 of 14 days of history were never captured, and that history can't be recovered.
+- **Why the obvious checks didn't help:** the container was healthy in Docker's sense (the process answered), the TCP connection was alive (pings answered), and every cut was attempted on time. Only "did any data arrive?" was false. The heartbeat is built on exactly that question (it pings only while every feed has a successful cut), so it should have fired; whether its emails were seen is the open part of the review.
+- **The fix:** a silence limit. An open connection with no frame for 60 s is closed and replaced. 60 s because normal gaps are a few seconds (every entity reappears within 6.74 s; a new connection's first frame took up to 14 s) and it costs at most one partial snapshot.
+- **A second-order bug avoided:** the backoff used to reset on every successful connect. With a silence limit, a server that accepts and then says nothing would be reconnected every minute forever. The backoff now resets only after a connection that delivered frames, and a test proves the attempts grow.
+- **The lesson I'd tell:** "connected" is not "working". Liveness checks at one layer (process, socket) say nothing about the layer you care about (data). Measure the outcome itself, and alert on it from outside the thing being measured.
+- **Rejected:** a cron restart of the container (masks the cause and drops the in-memory buffer every time); trusting keepalive pings (they passed the whole time).
+- **Record:** `docs/incidents/2026-12-25-silent-websocket.md`; pipeline spec section 2.3; `services/ingest/src/ghostbus_ingest/stream.py`; quiz 062.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

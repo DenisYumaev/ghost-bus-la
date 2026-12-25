@@ -122,6 +122,76 @@ async def test_reconnects_after_a_drop_and_logs_the_close_code(tmp_path: Path) -
 
 
 @async_test
+async def test_a_connection_that_goes_silent_is_replaced(tmp_path: Path) -> None:
+    # The December 2026 failure: Metro's server kept the socket open and answered pings but
+    # sent nothing for hours. Waiting on recv() forever lost whole days of history.
+    server = FakeMetro(fixture_frames(), silent_after=300)
+    feed = FeedConfig("trip_updates", "", interval_s=1)
+    async with fake_metro(server) as url:
+        runner = StreamRunner(
+            FeedConfig(feed.name, url, feed.interval_s), Spool(tmp_path),
+            FetchLog(tmp_path, "0.1.0"), backoff=lambda attempt: 0.05, silence_s=0.4,
+        )  # fmt: skip
+        await run_for(runner, 3.0)
+
+    assert server.connections >= 2
+    log = read_log(tmp_path)
+    [silent] = [e for e in log if e["event"] == "disconnect"][:1]
+    assert "no frames for 0.4 s" in silent["reason"]
+    # History resumes on the new connection: complete snapshots after the reconnect.
+    after = [
+        e for e in log
+        if e["event"] == "fetch" and iso(e["fetched_at"]) > iso(silent["at"]) + 1
+        and e["outcome"] == "written"
+    ]  # fmt: skip
+    assert after
+
+
+@async_test
+async def test_a_server_that_never_sends_is_retried_with_growing_backoff(tmp_path: Path) -> None:
+    # Reconnecting at once, forever, to a server that accepts and stays silent would be a
+    # connection a second. The backoff only resets once a connection delivers frames.
+    server = FakeMetro(fixture_frames(), silent_after=0, silent_connections=1000)
+    attempts: list[int] = []
+
+    def backoff(attempt: int) -> float:
+        attempts.append(attempt)
+        return 0.01
+
+    async with fake_metro(server) as url:
+        runner = StreamRunner(
+            FeedConfig("trip_updates", url, interval_s=1), Spool(tmp_path),
+            FetchLog(tmp_path, "0.1.0"), backoff=backoff, silence_s=0.1,
+        )  # fmt: skip
+        await run_for(runner, 1.2)
+
+    assert len(attempts) >= 3
+    assert attempts == list(range(len(attempts)))
+
+
+@async_test
+async def test_a_normal_stream_is_not_cut_off(tmp_path: Path) -> None:
+    # Frames about 1 ms apart and a 0.5 s silence limit: one connection for the whole run.
+    server = FakeMetro(fixture_frames())
+    async with fake_metro(server) as url:
+        runner = StreamRunner(
+            FeedConfig("trip_updates", url, interval_s=1), Spool(tmp_path),
+            FetchLog(tmp_path, "0.1.0"), backoff=lambda attempt: 0.05, silence_s=0.5,
+        )  # fmt: skip
+        await run_for(runner, 2.0)
+    assert server.connections == 1
+
+
+def test_the_default_silence_limit_is_far_above_a_normal_gap() -> None:
+    # Measured: every entity reappears within 6.74 s (docs/research/ws-cycle-timing.md), the
+    # longest gap in a 30 s capture on 2026-12-25 was 5.7 s, and a new connection's first frame
+    # took up to 14 s. One trip-updates interval (60 s) clears all of them.
+    from ghostbus_ingest.stream import SILENCE_S
+
+    assert SILENCE_S == 60
+
+
+@async_test
 async def test_unreachable_server_logs_network_errors_and_keeps_retrying(tmp_path: Path) -> None:
     attempts: list[int] = []
 

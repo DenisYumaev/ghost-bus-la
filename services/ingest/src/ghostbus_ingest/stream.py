@@ -3,7 +3,9 @@
 Two coroutines share one buffer in one event loop (so no locks are needed):
 
 - the connection loop holds the connection, passes each frame's exact bytes to the buffer,
-  logs every connect and disconnect, and reconnects with exponential backoff and jitter;
+  logs every connect and disconnect, and reconnects with exponential backoff and jitter. A
+  connection that stays open but sends nothing for SILENCE_S is closed and replaced: in
+  December 2026 Metro's server did that for whole days, and a new connection got data;
 - the cut loop wakes on the wall-clock grid, cuts a snapshot, writes it to the spool, and logs
   the attempt.
 
@@ -33,6 +35,15 @@ USER_AGENT = (
     f"ghost-bus-la/{version('ghostbus-ingest')} (+https://github.com/DenisYumaev/ghost-bus-la)"
 )
 OPEN_TIMEOUT_S = 30
+# How long an open connection may go without a frame before it is replaced. Normal gaps are a
+# few seconds (every entity reappears within 6.74 s, docs/research/ws-cycle-timing.md; a new
+# connection's first frame took up to 14 s on 2026-12-25). One trip-updates interval clears
+# them all, and costs at most one partial snapshot per silent spell.
+SILENCE_S = 60
+
+
+class StreamSilent(Exception):
+    """An open connection delivered no frame within the silence limit."""
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,7 @@ class StreamRunner:
         clock: Callable[[], float] = time.time,
         backoff: Callable[[int], float] = backoff_delay,
         on_result: Callable[[str, str, float], None] | None = None,
+        silence_s: float = SILENCE_S,
     ) -> None:
         self.feed = feed
         self.spool = spool
@@ -79,6 +91,8 @@ class StreamRunner:
         self.clock = clock
         self.backoff = backoff
         self.on_result = on_result  # (feed, outcome, cut time): feeds health and the heartbeat
+        self.silence_s = silence_s
+        self._frames_on_connection = 0
         start = clock()
         self.buffer = SnapshotBuffer(
             feed.name,
@@ -133,16 +147,18 @@ class StreamRunner:
             connected = False
             close_code: int | None = None
             reason: str | None = None
+            self._frames_on_connection = 0
             try:
                 async with connect(
                     self.feed.url, user_agent_header=USER_AGENT, open_timeout=OPEN_TIMEOUT_S
                 ) as ws:
                     connected = True
-                    attempt = 0
                     now = self.clock()
                     self.buffer.on_connect(now)
                     self.fetch_log.record_connection(self.feed.name, "connect", now)
                     await self._receive(ws, stop)
+            except StreamSilent:
+                reason = f"no frames for {self.silence_s:g} s; replacing the connection"
             except ConnectionClosed as closed:
                 frame = closed.rcvd or closed.sent
                 close_code = frame.code if frame else None
@@ -162,13 +178,19 @@ class StreamRunner:
                 )
             if stop.is_set():
                 break
+            # The backoff starts over only after a connection that delivered frames. One that
+            # opens and stays silent counts as a failure, so a silent server isn't hit with a
+            # new connection every few seconds.
+            if self._frames_on_connection:
+                attempt = 0
             delay = self.backoff(attempt)
             attempt += 1
             with contextlib.suppress(TimeoutError):  # waking early on stop is the point
                 await asyncio.wait_for(stop.wait(), timeout=delay)
 
     async def _receive(self, ws: ClientConnection, stop: asyncio.Event) -> None:
-        """Read frames until the connection closes; close it ourselves when asked to stop."""
+        """Read frames until the connection closes; close it ourselves when asked to stop, or
+        raise StreamSilent (after closing it) when it goes quiet for longer than the limit."""
 
         async def close_on_stop() -> None:
             await stop.wait()
@@ -177,7 +199,16 @@ class StreamRunner:
         closer = asyncio.create_task(close_on_stop())
         try:
             while True:
-                frame = await ws.recv(decode=False)  # the frame's exact bytes, never re-encoded
+                try:
+                    # The frame's exact bytes, never re-encoded.
+                    frame = await asyncio.wait_for(ws.recv(decode=False), timeout=self.silence_s)
+                except TimeoutError:
+                    with contextlib.suppress(Exception):  # it's being replaced either way
+                        await asyncio.wait_for(
+                            ws.close(code=1000, reason="no frames; reconnecting"), timeout=5
+                        )
+                    raise StreamSilent from None
+                self._frames_on_connection += 1
                 self.buffer.on_message(bytes(frame), self.clock())
         finally:
             closer.cancel()
