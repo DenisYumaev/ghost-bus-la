@@ -493,6 +493,18 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** a cron restart of the container (masks the cause and drops the in-memory buffer every time); trusting keepalive pings (they passed the whole time).
 - **Record:** `docs/incidents/2026-12-25-silent-websocket.md`; pipeline spec section 2.3; `services/ingest/src/ghostbus_ingest/stream.py`; quiz 062.
 
+### 15an. The commute endpoints: scoped to the rider, a limit that can't be raced (M3)
+
+- **Decision:** `GET`/`POST /v1/commutes` and `PATCH`/`DELETE /v1/commutes/{id}`, all behind a session and the origin check. Every query has `user_id = :u` in it, and the rider comes from the session, never from the request.
+- **Why another rider's commute is a 404, not a 403:** a 403 would confirm the id exists. Answering exactly as for a missing id means ids can't be probed. This is the guard against IDOR (insecure direct object reference: changing an id in a URL to reach someone else's data), and a test has one rider try to read, edit and delete another's.
+- **The 10-commute limit and a race:** "count, then insert" is two steps. Two requests at 9 can both count 9 and both insert. Each request first takes a transaction-scoped advisory lock keyed on the rider, so the second waits until the first commits and then counts 10. A test starts two saves at the same moment on two threads and asserts exactly one wins. The sign-in limits use the same pattern.
+- **Validation in two places, on purpose:** the API checks the window, days and lengths first, for a readable 422; the table's checks (migration 0004) are the backstop. A Hypothesis test proves the API accepts exactly what the table accepts, so the two can't drift without a failing test.
+- **Days are normalized, not refused:** `[4, 0, 0]` becomes `[0, 4]`. Refusing it would make the client do bookkeeping the server can do safely.
+- **What the line column holds:** the request carries the slug (ADR-028), but the table stores Metro's name, because the detector compares it with the line on a cancellation event. Responses carry both.
+- **What a PATCH can't change:** line, direction and stop. They are what the commute *is*; changing them is a different commute, with different matching, so the rider deletes and saves another.
+- **Rejected:** a `SELECT ... FOR UPDATE` on the user row as the lock (it would tangle with account deletion's locks); `ON CONFLICT DO UPDATE` for duplicates (it would silently overwrite a commute the rider forgot they had).
+- **Record:** API spec section 4.3 ("As built"); `services/api/src/ghostbus_api/routers/commutes.py`; `services/api/tests/test_commutes.py`; quiz 063.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

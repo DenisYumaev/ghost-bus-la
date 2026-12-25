@@ -137,6 +137,8 @@ The numbers in this example are illustrative. The implemented response (`service
 
 Validation: the line is Metro-operated; the stop belongs to that line and direction in the schedule version in force; `days_of_week` uses 0 for Monday through 6 for Sunday; the window is at least 10 minutes and at most 4 hours and doesn't cross midnight (a rider who needs that creates two commutes); at most 10 commutes per user.
 
+**As built (2026-12-25):** `routers/commutes.py`, `repos/commutes.py`, `schemas/commutes.py`. `line` takes the slug (ADR-028) and is stored as Metro's name for the line, which is what a cancellation event carries; responses give both. Days are sorted and de-duplicated (`[4, 0, 0]` is stored as `[0, 4]`), not refused. The label is at most 60 characters, `line` and `stop_id` at most 64. A wrong line, direction or stop is a 422 (`Not a stop on this line`); the same stop and window twice, or an 11th commute, is a 409. The limit is counted under a per-rider advisory lock, so two saves at once can't both pass it. `PATCH` changes the label, days, window or `active`; the line, direction and stop are what the commute is, so changing them means deleting it and saving another. Another rider's commute answers 404, exactly like one that doesn't exist. Every response is `no-store`.
+
 ### 4.4 Operations
 
 | Path | Purpose |

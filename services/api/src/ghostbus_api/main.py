@@ -12,7 +12,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from ghostbus_api import problems
 from ghostbus_api.db import make_engine
 from ghostbus_api.mail import FileMailer, Mailer, ResendMailer
-from ghostbus_api.routers import auth, cancellations, health, lines, meta, system, trips
+from ghostbus_api.routers import (
+    auth,
+    cancellations,
+    commutes,
+    health,
+    lines,
+    meta,
+    system,
+    trips,
+)
 from ghostbus_api.settings import Settings, from_env
 
 
@@ -99,4 +108,5 @@ def create_app(
     app.include_router(meta.router)
     app.include_router(cancellations.router)
     app.include_router(auth.router)
+    app.include_router(commutes.router)
     return app

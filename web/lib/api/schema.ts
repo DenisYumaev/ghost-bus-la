@@ -84,6 +84,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/commutes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The rider's commutes
+     * @description Every commute the signed-in rider saved, oldest first. Never cached.
+     */
+    get: operations["list_commutes_v1_commutes_get"];
+    put?: never;
+    /**
+     * Save a commute
+     * @description A line (by slug), a direction, the boarding stop, weekdays and a time window at the stop. Days are stored sorted, each once. The window is 10 minutes to 4 hours and doesn't cross midnight. At most 10 per rider.
+     */
+    post: operations["create_commute_v1_commutes_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/commutes/{commute_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete a commute
+     * @description Deletes it at once; its alerts stop.
+     */
+    delete: operations["delete_commute_v1_commutes__commute_id__delete"];
+    options?: never;
+    head?: never;
+    /**
+     * Edit or pause a commute
+     * @description Change the label, days, window, or `active` (false pauses its alerts). The line, direction and stop can't change: delete the commute and save another.
+     */
+    patch: operations["update_commute_v1_commutes__commute_id__patch"];
+    trace?: never;
+  };
   "/v1/lines": {
     parameters: {
       query?: never;
@@ -325,6 +373,164 @@ export interface components {
       service_date: string;
       /** Trip Id */
       trip_id: string;
+    };
+    /**
+     * Commute
+     * @example {
+     *       "active": true,
+     *       "created_at": "2026-12-25T22:40:00Z",
+     *       "days_of_week": [
+     *         0,
+     *         1,
+     *         2,
+     *         3,
+     *         4
+     *       ],
+     *       "direction_id": 0,
+     *       "id": "6f1d2a7e-3b4c-4d5e-8f90-1a2b3c4d5e6f",
+     *       "label": "Morning to work",
+     *       "line": "720",
+     *       "line_slug": "720",
+     *       "stop_id": "5397",
+     *       "window_end_local": "08:00",
+     *       "window_start_local": "07:15"
+     *     }
+     */
+    Commute: {
+      /** Active */
+      active: boolean;
+      /** Created At */
+      created_at: string;
+      /** Days Of Week */
+      days_of_week: number[];
+      /** Direction Id */
+      direction_id: number;
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+      /**
+       * Line
+       * @description Metro's name for the line, as alerts match it.
+       */
+      line: string;
+      /**
+       * Line Slug
+       * @description For links; null if the line is no longer published.
+       */
+      line_slug: string | null;
+      /** Stop Id */
+      stop_id: string;
+      /** Window End Local */
+      window_end_local: string;
+      /** Window Start Local */
+      window_start_local: string;
+    };
+    /**
+     * CommuteIn
+     * @example {
+     *       "days_of_week": [
+     *         0,
+     *         1,
+     *         2,
+     *         3,
+     *         4
+     *       ],
+     *       "direction_id": 0,
+     *       "label": "Morning to work",
+     *       "line": "720",
+     *       "stop_id": "5397",
+     *       "window_end_local": "08:00",
+     *       "window_start_local": "07:15"
+     *     }
+     */
+    CommuteIn: {
+      /**
+       * Days Of Week
+       * @description 0 is Monday, 6 is Sunday. Stored sorted, each day once.
+       */
+      days_of_week: number[];
+      /** Direction Id */
+      direction_id: number;
+      /**
+       * Label
+       * @description The rider's name for it; may be empty.
+       * @default
+       */
+      label: string;
+      /**
+       * Line
+       * @description The line's slug (ADR-028).
+       */
+      line: string;
+      /**
+       * Stop Id
+       * @description The boarding stop's id.
+       */
+      stop_id: string;
+      /**
+       * Window End Local
+       * @description Local time at the stop, HH:MM.
+       */
+      window_end_local: string;
+      /**
+       * Window Start Local
+       * @description Local time at the stop, HH:MM.
+       */
+      window_start_local: string;
+    };
+    /**
+     * CommuteList
+     * @example {
+     *       "commutes": [
+     *         {
+     *           "active": true,
+     *           "created_at": "2026-12-25T22:40:00Z",
+     *           "days_of_week": [
+     *             0,
+     *             1,
+     *             2,
+     *             3,
+     *             4
+     *           ],
+     *           "direction_id": 0,
+     *           "id": "6f1d2a7e-3b4c-4d5e-8f90-1a2b3c4d5e6f",
+     *           "label": "Morning to work",
+     *           "line": "720",
+     *           "line_slug": "720",
+     *           "stop_id": "5397",
+     *           "window_end_local": "08:00",
+     *           "window_start_local": "07:15"
+     *         }
+     *       ]
+     *     }
+     */
+    CommuteList: {
+      /** Commutes */
+      commutes: components["schemas"]["Commute"][];
+    };
+    /**
+     * CommuteUpdate
+     * @description What a rider may change. Line, direction and stop are what the commute *is*: changing
+     *     them is a different commute, so the rider deletes this one and saves another.
+     * @example {
+     *       "active": false
+     *     }
+     */
+    CommuteUpdate: {
+      /**
+       * Active
+       * @description False pauses alerts for this commute.
+       */
+      active?: boolean | null;
+      /** Days Of Week */
+      days_of_week?: number[] | null;
+      /** Label */
+      label?: string | null;
+      /** Window End Local */
+      window_end_local?: string | null;
+      /** Window Start Local */
+      window_start_local?: string | null;
     };
     /**
      * CurrentCancellations
@@ -1354,6 +1560,294 @@ export interface operations {
         };
       };
       /** @description The database is unreachable, or nothing has been published yet. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  list_commutes_v1_commutes_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CommuteList"];
+        };
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  create_commute_v1_commutes_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommuteIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Commute"];
+        };
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The same stop and window is already saved, or the rider has the maximum of 10. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The body or id is invalid, or the line, direction or stop isn't in the schedule in force. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  delete_commute_v1_commutes__commute_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        commute_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description No such commute for this rider. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The body or id is invalid, or the line, direction or stop isn't in the schedule in force. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+    };
+  };
+  update_commute_v1_commutes__commute_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        commute_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CommuteUpdate"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Commute"];
+        };
+      };
+      /** @description No valid session cookie. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Not JSON, or not sent by a page on the site (the Origin header is checked). */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description No such commute for this rider. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The same stop and window is already saved, or the rider has the maximum of 10. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The body or id is invalid, or the line, direction or stop isn't in the schedule in force. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description Unexpected error. Quote `request_id` when reporting it. */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDocument"];
+        };
+      };
+      /** @description The database is unreachable. */
       503: {
         headers: {
           [name: string]: unknown;

@@ -102,6 +102,307 @@
         "title": "Cancellation",
         "type": "object"
       },
+      "Commute": {
+        "examples": [
+          {
+            "active": true,
+            "created_at": "2026-12-25T22:40:00Z",
+            "days_of_week": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "direction_id": 0,
+            "id": "6f1d2a7e-3b4c-4d5e-8f90-1a2b3c4d5e6f",
+            "label": "Morning to work",
+            "line": "720",
+            "line_slug": "720",
+            "stop_id": "5397",
+            "window_end_local": "08:00",
+            "window_start_local": "07:15"
+          }
+        ],
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "days_of_week": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Days Of Week",
+            "type": "array"
+          },
+          "direction_id": {
+            "title": "Direction Id",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "line": {
+            "description": "Metro's name for the line, as alerts match it.",
+            "title": "Line",
+            "type": "string"
+          },
+          "line_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For links; null if the line is no longer published.",
+            "title": "Line Slug"
+          },
+          "stop_id": {
+            "title": "Stop Id",
+            "type": "string"
+          },
+          "window_end_local": {
+            "title": "Window End Local",
+            "type": "string"
+          },
+          "window_start_local": {
+            "title": "Window Start Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "line",
+          "line_slug",
+          "direction_id",
+          "stop_id",
+          "days_of_week",
+          "window_start_local",
+          "window_end_local",
+          "active",
+          "created_at"
+        ],
+        "title": "Commute",
+        "type": "object"
+      },
+      "CommuteIn": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "days_of_week": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ],
+            "direction_id": 0,
+            "label": "Morning to work",
+            "line": "720",
+            "stop_id": "5397",
+            "window_end_local": "08:00",
+            "window_start_local": "07:15"
+          }
+        ],
+        "properties": {
+          "days_of_week": {
+            "description": "0 is Monday, 6 is Sunday. Stored sorted, each day once.",
+            "items": {
+              "maximum": 6.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Days Of Week",
+            "type": "array"
+          },
+          "direction_id": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Direction Id",
+            "type": "integer"
+          },
+          "label": {
+            "default": "",
+            "description": "The rider's name for it; may be empty.",
+            "maxLength": 60,
+            "title": "Label",
+            "type": "string"
+          },
+          "line": {
+            "description": "The line's slug (ADR-028).",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Line",
+            "type": "string"
+          },
+          "stop_id": {
+            "description": "The boarding stop's id.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Stop Id",
+            "type": "string"
+          },
+          "window_end_local": {
+            "description": "Local time at the stop, HH:MM.",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Window End Local",
+            "type": "string"
+          },
+          "window_start_local": {
+            "description": "Local time at the stop, HH:MM.",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Window Start Local",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line",
+          "direction_id",
+          "stop_id",
+          "days_of_week",
+          "window_start_local",
+          "window_end_local"
+        ],
+        "title": "CommuteIn",
+        "type": "object"
+      },
+      "CommuteList": {
+        "examples": [
+          {
+            "commutes": [
+              {
+                "active": true,
+                "created_at": "2026-12-25T22:40:00Z",
+                "days_of_week": [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4
+                ],
+                "direction_id": 0,
+                "id": "6f1d2a7e-3b4c-4d5e-8f90-1a2b3c4d5e6f",
+                "label": "Morning to work",
+                "line": "720",
+                "line_slug": "720",
+                "stop_id": "5397",
+                "window_end_local": "08:00",
+                "window_start_local": "07:15"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "commutes": {
+            "items": {
+              "$ref": "#/components/schemas/Commute"
+            },
+            "title": "Commutes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "commutes"
+        ],
+        "title": "CommuteList",
+        "type": "object"
+      },
+      "CommuteUpdate": {
+        "additionalProperties": false,
+        "description": "What a rider may change. Line, direction and stop are what the commute *is*: changing\nthem is a different commute, so the rider deletes this one and saves another.",
+        "examples": [
+          {
+            "active": false
+          }
+        ],
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False pauses alerts for this commute.",
+            "title": "Active"
+          },
+          "days_of_week": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 6.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Of Week"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "window_end_local": {
+            "anyOf": [
+              {
+                "description": "Local time at the stop, HH:MM.",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End Local"
+          },
+          "window_start_local": {
+            "anyOf": [
+              {
+                "description": "Local time at the stop, HH:MM.",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start Local"
+          }
+        },
+        "title": "CommuteUpdate",
+        "type": "object"
+      },
       "CurrentCancellations": {
         "examples": [
           {
@@ -2267,6 +2568,347 @@
           }
         },
         "summary": "Currently announced cancellations"
+      }
+    },
+    "/v1/commutes": {
+      "get": {
+        "description": "Every commute the signed-in rider saved, oldest first. Never cached.",
+        "operationId": "list_commutes_v1_commutes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommuteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable."
+          }
+        },
+        "summary": "The rider's commutes",
+        "tags": [
+          "account"
+        ]
+      },
+      "post": {
+        "description": "A line (by slug), a direction, the boarding stop, weekdays and a time window at the stop. Days are stored sorted, each once. The window is 10 minutes to 4 hours and doesn't cross midnight. At most 10 per rider.",
+        "operationId": "create_commute_v1_commutes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommuteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Commute"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The same stop and window is already saved, or the rider has the maximum of 10."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The body or id is invalid, or the line, direction or stop isn't in the schedule in force."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable."
+          }
+        },
+        "summary": "Save a commute",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/v1/commutes/{commute_id}": {
+      "delete": {
+        "description": "Deletes it at once; its alerts stop.",
+        "operationId": "delete_commute_v1_commutes__commute_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commute_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Commute Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No such commute for this rider."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The body or id is invalid, or the line, direction or stop isn't in the schedule in force."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable."
+          }
+        },
+        "summary": "Delete a commute",
+        "tags": [
+          "account"
+        ]
+      },
+      "patch": {
+        "description": "Change the label, days, window, or `active` (false pauses its alerts). The line, direction and stop can't change: delete the commute and save another.",
+        "operationId": "update_commute_v1_commutes__commute_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "commute_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Commute Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommuteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Commute"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No valid session cookie."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Not JSON, or not sent by a page on the site (the Origin header is checked)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "No such commute for this rider."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The same stop and window is already saved, or the rider has the maximum of 10."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The body or id is invalid, or the line, direction or stop isn't in the schedule in force."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "Unexpected error. Quote `request_id` when reporting it."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocument"
+                }
+              }
+            },
+            "description": "The database is unreachable."
+          }
+        },
+        "summary": "Edit or pause a commute",
+        "tags": [
+          "account"
+        ]
       }
     },
     "/v1/lines": {
