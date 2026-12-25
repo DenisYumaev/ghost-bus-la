@@ -493,6 +493,19 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** a cron restart of the container (masks the cause and drops the in-memory buffer every time); trusting keepalive pings (they passed the whole time).
 - **Record:** `docs/incidents/2026-12-25-silent-websocket.md`; pipeline spec section 2.3; `services/ingest/src/ghostbus_ingest/stream.py`; quiz 062.
 
+### 15an. The commute endpoints: scoped to the rider, a limit that can't be raced (M3)
+
+- **Decision:** `GET`/`POST /v1/commutes` and `PATCH`/`DELETE /v1/commutes/{id}`, all behind a session and the origin check. Every query has `user_id = :u` in it, and the rider comes from the session, never from the request.
+- **Why another rider's commute is a 404, not a 403:** a 403 would confirm the id exists. Answering exactly as for a missing id means ids can't be probed. This is the guard against IDOR (insecure direct object reference: changing an id in a URL to reach someone else's data), and a test has one rider try to read, edit and delete another's.
+- **The 10-commute limit and a race:** "count, then insert" is two steps. Two requests at 9 can both count 9 and both insert. Each request first takes a transaction-scoped advisory lock keyed on the rider (two-number key: class 3 and a hash of the rider's id, a key space apart from the sign-in limits' locks), so the second waits until the first commits and then counts 10. The test holds the first save's transaction open, checks in `pg_locks` that the second is waiting, then commits and asserts the second was refused. My first version just ran two threads at once, which usually passes even without the lock; the review caught that, and the new test fails when the lock is removed.
+- **Validation in two places, on purpose:** the API checks the window, days and lengths first, for a readable 422; the table's checks (migration 0004) are the backstop. Hypothesis tests check the API's rules against the same rules the table's checks encode (the migration's tests check the table against those rules too), so a change to one side fails a test.
+- **Days are normalized, not refused:** `[4, 0, 0]` becomes `[0, 4]`. Refusing it would make the client do bookkeeping the server can do safely.
+- **Only today's schedule:** the line lookup the line pages use deliberately resolves a discontinued line to its last schedule version, so its history stays reachable. A commute needs more: the line must be in the version in force on the rider's date, and run by Metro, or it would never match a trip. A test adds a line that exists only in an older version and one Metro doesn't run, and both are refused.
+- **What the line column holds:** the request carries the slug (ADR-028), but the table stores Metro's name, because the detector compares it with the line on a cancellation event. Responses carry both.
+- **What a PATCH can't change:** line, direction and stop. They are what the commute *is*; changing them is a different commute, with different matching, so the rider deletes and saves another.
+- **Rejected:** a `SELECT ... FOR UPDATE` on the user row as the lock (it would tangle with account deletion's locks); `ON CONFLICT DO UPDATE` for duplicates (it would silently overwrite a commute the rider forgot they had).
+- **Record:** API spec section 4.3 ("As built"); `services/api/src/ghostbus_api/routers/commutes.py`; `services/api/tests/test_commutes.py`; quiz 063.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

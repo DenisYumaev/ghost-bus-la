@@ -15,9 +15,14 @@ COMMITTED = Path(__file__).resolve().parents[1] / "openapi.json"
 
 
 def is_account(name: str) -> bool:
-    """Sign-in and the account: private, never cached."""
+    """Sign-in, the account and its commutes: private, never cached."""
     path = name.split()[1]
-    return path.startswith("/v1/auth/") or path == "/v1/me"
+    return path.startswith(("/v1/auth/", "/v1/commutes")) or path == "/v1/me"
+
+
+def needs_session(name: str) -> bool:
+    path = name.split()[1]
+    return path == "/v1/me" or path.startswith("/v1/commutes")
 
 
 def all_operations() -> list[tuple[str, dict[str, Any]]]:
@@ -59,6 +64,8 @@ def test_every_public_endpoint_is_documented() -> None:
     assert {name for name, _ in account_operations()} == {
         "POST /v1/auth/magic-link", "POST /v1/auth/verify", "POST /v1/auth/logout",
         "GET /v1/me", "DELETE /v1/me",
+        "GET /v1/commutes", "POST /v1/commutes",
+        "PATCH /v1/commutes/{commute_id}", "DELETE /v1/commutes/{commute_id}",
     }  # fmt: skip
     for name, op in all_operations():
         assert op.get("summary"), name
@@ -94,24 +101,27 @@ def test_account_endpoints_declare_what_guards_them() -> None:
         assert {"500", "503"} <= declared, name
         assert "304" not in declared, name
         assert ("403" in declared) == (not name.startswith("GET ")), name
-        assert ("401" in declared) == name.endswith("/v1/me"), name
+        assert ("401" in declared) == needs_session(name), name
 
 
 def test_request_bodies_have_examples_that_validate() -> None:
     from ghostbus_api.schemas.auth import LinkRequest, VerifyRequest
+    from ghostbus_api.schemas.commutes import CommuteIn, CommuteUpdate
 
-    for model in (LinkRequest, VerifyRequest):
+    for model in (LinkRequest, VerifyRequest, CommuteIn, CommuteUpdate):
         examples = model.model_json_schema().get("examples")
         assert examples, model.__name__
         for example in examples:
-            assert model.model_validate(example).model_dump(mode="json") == example, model
+            # exclude_unset: a partial update's example names only the fields it changes.
+            parsed = model.model_validate(example).model_dump(mode="json", exclude_unset=True)
+            assert parsed == example, model
 
 
 def response_models() -> list[type[BaseModel]]:
     # Each router's own routes: the app wraps included routers, hiding their models.
-    from ghostbus_api.routers import auth, cancellations, lines, meta, system, trips
+    from ghostbus_api.routers import auth, cancellations, commutes, lines, meta, system, trips
 
-    modules = (auth, cancellations, lines, meta, system, trips)
+    modules = (auth, cancellations, commutes, lines, meta, system, trips)
     return [r.response_model for m in modules for r in m.router.routes if r.response_model]
 
 
@@ -119,9 +129,9 @@ def test_every_status_a_route_raises_is_declared() -> None:
     # A new `raise Problem(409, ...)` must reach the document too. Statuses raised by shared
     # helpers: `_find` (404), `conditional` (503, always declared), and the two dependencies,
     # `trusted_origin` (403) and `current_user` (401).
-    from ghostbus_api.routers import auth, cancellations, lines, meta, system, trips
+    from ghostbus_api.routers import auth, cancellations, commutes, lines, meta, system, trips
 
-    for module in (auth, cancellations, lines, meta, system, trips):
+    for module in (auth, cancellations, commutes, lines, meta, system, trips):
         for route in module.router.routes:
             source = inspect.getsource(route.endpoint)
             raised = {int(s) for s in re.findall(r"Problem\(\s*(\d{3})", source)}
@@ -137,7 +147,9 @@ def test_every_status_a_route_raises_is_declared() -> None:
 def test_every_success_response_has_an_example_that_validates() -> None:
     # An example that drifts from its model is caught here, not by a confused web developer.
     models = response_models()
-    assert len(models) == 12  # the 10 data endpoints, the 202 body and the signed-in rider
+    # The 10 data endpoints, the 202 body, the signed-in rider, the commute list, and one
+    # commute (from both POST and PATCH).
+    assert len(models) == 15
     for model in models:
         examples = model.model_json_schema().get("examples")  # what the document shows
         assert examples, model.__name__
