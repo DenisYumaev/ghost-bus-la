@@ -30,8 +30,8 @@ RFC 9457 problem details, `Content-Type: application/problem+json`:
 | --- | --- |
 | 400 | Malformed request (not parameters: those are 422); a sign-in link that is used, expired or unknown |
 | 401 | No valid session on a protected route |
-| 403 | Origin check failed, or the resource belongs to another user |
-| 404 | Unknown line, stop, or resource |
+| 403 | Origin check failed |
+| 404 | Unknown line, stop, or resource, including one that belongs to another user: the answer is the same as for an id that doesn't exist, so ids can't be probed (owner, 2026-12-25) |
 | 409 | Duplicate commute |
 | 422 | Validation error, including malformed values (`direction_id=abc`); `errors` lists fields |
 | 429 | Rate limited; `Retry-After` set |
