@@ -52,6 +52,13 @@ def test_the_line_slug_is_lowercased_and_trimmed() -> None:
         {"window_start_local": "23:30", "window_end_local": "00:30"},  # crosses midnight
         {"window_end_local": "07:15"},
         {"extra": "field"},
+        # PostgreSQL refuses NUL and unpaired surrogates (a 500 if they got that far); control
+        # characters have no place in a label that is copied into emails.
+        {"label": "bad\x00label"},
+        {"label": "half \ud800 pair"},
+        {"label": "two\nlines"},
+        {"stop_id": "53\x0097"},
+        {"line": "7\x00"},
     ],
 )
 def test_a_bad_commute_is_refused_before_the_database(bad: dict[str, Any]) -> None:
@@ -100,3 +107,9 @@ def test_an_update_may_change_anything_but_where_the_commute_is() -> None:
     with pytest.raises(ValidationError):
         CommuteUpdate.model_validate({})  # nothing to change
     assert CommuteUpdate.model_validate({"days_of_week": [3, 1, 1]}).days_of_week == [1, 3]
+
+
+def test_an_update_refuses_the_same_characters() -> None:
+    with pytest.raises(ValidationError):
+        CommuteUpdate.model_validate({"label": "bad\x00"})
+    assert CommuteUpdate.model_validate({"label": "Café ☕"}).label == "Café ☕"

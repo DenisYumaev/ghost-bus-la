@@ -85,7 +85,12 @@ def list_commutes(request: Request, user: Rider) -> Response:
 )
 def create_commute(request: Request, user: Rider, commute: CommuteIn) -> Response:
     with request.app.state.engine.begin() as con:
-        found = line_repo.find_line(con, commute.line, request.app.state.today())
+        today = request.app.state.today()
+        found = line_repo.find_line(con, commute.line, today)
+        # find_line also resolves a discontinued line to its last version (its history stays
+        # reachable); a commute needs the line in today's schedule.
+        if found is not None and found["schedule_version"] != repo.version_in_force(con, today):
+            found = None
         if found is None or not repo.stop_serves(
             con, str(found["schedule_version"]), str(found["line"]),
             commute.direction_id, commute.stop_id,
@@ -99,6 +104,8 @@ def create_commute(request: Request, user: Rider, commute: CommuteIn) -> Respons
             stop_id=commute.stop_id, label=commute.label, days=commute.days_of_week,
             window=commute.window(),
         )  # fmt: skip
+        if outcome == "no_account":
+            raise Problem(401, "Not signed in", "This account no longer exists.")
         if outcome == "limit":
             raise Problem(409, "Too many commutes", f"A rider can save {MAX_COMMUTES}.")
         if outcome == "duplicate":

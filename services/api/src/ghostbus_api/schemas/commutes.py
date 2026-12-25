@@ -41,6 +41,15 @@ def window_problem(start: time, end: time) -> str | None:
     return None
 
 
+def _plain(value: str) -> str:
+    """Refuse what PostgreSQL can't store or an email shouldn't carry: NUL, unpaired
+    surrogates, and control characters (tabs, line breaks, escapes). The label ends up in
+    alert emails; a line or stop id never contains any of these."""
+    if not value.isprintable():
+        raise ValueError("contains a control or invisible character")
+    return value
+
+
 def _days(value: list[int]) -> list[int]:
     return sorted(set(value))
 
@@ -71,10 +80,15 @@ class CommuteIn(BaseModel):
     window_start_local: HHMM
     window_end_local: HHMM
 
+    @field_validator("label", "stop_id")
+    @classmethod
+    def _printable(cls, value: str) -> str:
+        return _plain(value)
+
     @field_validator("line")
     @classmethod
     def _slug(cls, value: str) -> str:
-        return value.strip().lower()
+        return _plain(value.strip().lower())
 
     @field_validator("days_of_week")
     @classmethod
@@ -108,6 +122,11 @@ class CommuteUpdate(BaseModel):
     @classmethod
     def _sorted(cls, value: list[int] | None) -> list[int] | None:
         return None if value is None else _days(value)
+
+    @field_validator("label")
+    @classmethod
+    def _printable(cls, value: str | None) -> str | None:
+        return None if value is None else _plain(value)
 
     def window(self, start: time, end: time) -> tuple[time, time]:
         """The window after this change, given the current one."""

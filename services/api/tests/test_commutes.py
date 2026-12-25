@@ -2,6 +2,7 @@
 session required, origin checked, the line and stop validated against the schedule in force,
 one rider never sees or changes another's commute, and at most 10 each even under a race."""
 
+import json
 import threading
 from collections.abc import Iterator
 from datetime import date
@@ -139,35 +140,52 @@ def test_at_most_ten_commutes(alice: TestClient) -> None:
     assert eleventh.json()["title"] == "Too many commutes"
 
 
-def test_two_saves_at_once_cannot_both_pass_the_limit(app_url: str, alice: TestClient) -> None:
+def test_a_second_save_waits_for_the_first_and_then_sees_the_limit(
+    app_url: str, alice: TestClient
+) -> None:
+    # Deterministic: A holds the rider's lock with the 10th commute uncommitted; B must wait,
+    # not count 9 alongside it. Without the lock B would insert an 11th.
     for minute in range(9):
         assert create(alice, window_start_local=f"07:{minute:02d}").status_code == 201
-    user_id = alice.get("/v1/me").json()  # signed in; the id comes from the database
     engine = create_engine(app_url)
     with engine.connect() as con:
         uid = con.execute(
-            text("SELECT id FROM app.users WHERE email = :e"), {"e": user_id["email"]}
+            text("SELECT id FROM app.users WHERE email = 'alice@example.com'")
         ).scalar_one()
-    results: list[str] = []
-    barrier = threading.Barrier(2)
     stop = a_stop(alice)
+    second: list[str] = []
 
-    def save(start: str) -> None:
-        barrier.wait()
-        with engine.begin() as con:
-            outcome = repo.create(
-                con, uid, line="2", direction_id=1, stop_id=stop, label="", days=[0],
-                window=_times(start),
-            )  # fmt: skip
-            results.append(outcome if isinstance(outcome, str) else "created")
+    def save(con: Any, start: str) -> str:
+        outcome = repo.create(
+            con, uid, line="2", direction_id=1, stop_id=stop, label="", days=[0],
+            window=_times(start),
+        )  # fmt: skip
+        return outcome if isinstance(outcome, str) else "created"
 
-    threads = [threading.Thread(target=save, args=(s,)) for s in ("06:00", "06:30")]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=10)
+    first = engine.connect()
+    tx = first.begin()
+    try:
+        assert save(first, "06:00") == "created"  # the 10th, holding the lock
+
+        def other() -> None:
+            with engine.begin() as con:
+                second.append(save(con, "06:30"))
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(timeout=0.5)
+        assert thread.is_alive(), "the second save didn't wait for the first"
+        with engine.connect() as watcher:
+            waiting = watcher.execute(
+                text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+            ).scalar_one()
+        assert waiting == 1
+        tx.commit()
+    finally:
+        first.close()
+    thread.join(timeout=10)
     engine.dispose()
-    assert sorted(results) == ["created", "limit"]
+    assert second == ["limit"]
     assert len(alice.get("/v1/commutes").json()["commutes"]) == 10
 
 
@@ -229,13 +247,77 @@ def test_one_rider_can_never_see_or_change_anothers_commute(
 ) -> None:
     mine = create(alice).json()
     assert bob.get("/v1/commutes").json()["commutes"] == []
-    # The same answer as for an id that doesn't exist: nothing says the commute is there.
-    for response in (
-        bob.patch(f"/v1/commutes/{mine['id']}", headers=JSON, json={"active": False}),
-        bob.delete(f"/v1/commutes/{mine['id']}", headers=JSON),
-    ):
-        assert response.status_code == 404
+    missing = "00000000-0000-4000-8000-000000000000"
+
+    def answer(response: Any) -> tuple[int, dict[str, Any]]:
+        return response.status_code, {k: v for k, v in response.json().items() if k != "request_id"}
+
+    # Exactly the answer for an id that doesn't exist: nothing says the commute is there.
+    for method, kwargs in (("patch", {"json": {"active": False}}), ("delete", {})):
+        theirs = getattr(bob, method)(f"/v1/commutes/{mine['id']}", headers=JSON, **kwargs)
+        nobody = getattr(bob, method)(f"/v1/commutes/{missing}", headers=JSON, **kwargs)
+        assert answer(theirs) == answer(nobody)
+        assert theirs.status_code == 404
     assert alice.get("/v1/commutes").json()["commutes"] == [mine]
+
+
+@pytest.fixture
+def extra_lines(app_url: str) -> Iterator[None]:
+    """Two lines the test world doesn't have, copied from line 2 with its stops: '999' only in
+    an older schedule version, and '998' in today's version but not run by Metro."""
+    engine = create_engine(app_url)
+    copy = """
+        INSERT INTO serving.{t} SELECT (jsonb_populate_record(NULL::serving.{t},
+            to_jsonb(r) || CAST(:patch AS jsonb))).* FROM serving.{t} AS r {where}
+    """
+    with engine.begin() as con:
+        current = con.execute(
+            text("SELECT schedule_version FROM serving.line WHERE line = '2' LIMIT 1")
+        ).scalar_one()
+        con.execute(
+            text(copy.format(t="schedule_version", where="WHERE version_id = :v")),
+            {"v": current, "patch": '{"version_id": "old0", "valid_from": "2026-01-01"}'},
+        )
+        for line, version, extra in (
+            ("999", "old0", {}),
+            ("998", current, {"is_metro_operated": False}),
+        ):
+            fields = {"line": line, "line_slug": line, "schedule_version": version} | extra
+            patch = json.dumps(fields)
+            con.execute(
+                text(copy.format(t="line", where="WHERE line = '2' AND schedule_version = :v")),
+                {"v": current, "patch": patch},
+            )
+            stop_patch = f'{{"line": "{line}", "schedule_version": "{version}"}}'
+            con.execute(
+                text(
+                    copy.format(t="line_stop", where="WHERE line = '2' AND schedule_version = :v")
+                ),
+                {"v": current, "patch": stop_patch},
+            )
+    yield
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM serving.line_stop WHERE line IN ('998', '999')"))
+        con.execute(text("DELETE FROM serving.line WHERE line IN ('998', '999')"))
+        con.execute(text("DELETE FROM serving.schedule_version WHERE version_id = 'old0'"))
+    engine.dispose()
+
+
+@pytest.mark.usefixtures("extra_lines")
+@pytest.mark.parametrize("line", ["999", "998"])
+def test_only_metro_lines_in_todays_schedule_take_commutes(alice: TestClient, line: str) -> None:
+    # 999: discontinued (only in an older version), so no trip will ever match it.
+    # 998: in today's schedule but not run by Metro (SPEC section 2: not published).
+    r = create(alice, line=line)
+    assert r.status_code == 422, r.text
+    assert r.json()["title"] == "Not a stop on this line"
+
+
+def test_explicit_nulls_and_empty_edits_are_refused(alice: TestClient) -> None:
+    saved = create(alice).json()
+    for change in ({"active": None}, {"days_of_week": None}, {}):
+        r = alice.patch(f"/v1/commutes/{saved['id']}", headers=JSON, json=change)
+        assert r.status_code == 422, change
 
 
 def test_commutes_need_a_session(app_url: str) -> None:

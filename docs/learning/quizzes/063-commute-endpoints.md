@@ -7,7 +7,7 @@
 ## 1. What does this do, and why is it the first statement of `create`?
 
 ```sql
-SELECT pg_advisory_xact_lock(hashtextextended(CAST(:u AS text), 3))
+SELECT pg_advisory_xact_lock(3, hashtext(CAST(:u AS text)))
 ```
 
 **Your answer:**
@@ -17,7 +17,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(CAST(:u AS text), 3))
 <details>
 <summary>Model answer</summary>
 
-It takes a lock that exists only by agreement: any transaction asking for the same number waits until the holder's transaction ends ("xact" means it is released at commit or rollback). The number is a hash of the rider's id, in namespace 3 so it can't collide with the sign-in limits' locks. It comes first because everything after it (count the rider's commutes, refuse an 11th, insert) must happen as one step. Without it, two requests at 9 commutes could each count 9 and each insert.
+It takes a lock that exists only by agreement: any transaction asking for the same number waits until the holder's transaction ends ("xact" means it is released at commit or rollback). The key is two numbers: 3, a class for "commute writes", and a hash of the rider's id. Two-number keys live in a separate key space from the single 64-bit keys the sign-in limits use, so the two kinds of lock can never be mistaken for each other. (An earlier draft used `hashtextextended(..., 3)` and called the 3 a namespace; it is only a hash seed, and all such keys share one space.) It comes first because everything after it (count the rider's commutes, refuse an 11th, insert) must happen as one step. Without it, two requests at 9 commutes could each count 9 and each insert.
 
 </details>
 
