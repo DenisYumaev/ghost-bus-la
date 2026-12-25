@@ -40,12 +40,12 @@ Two things together:
 
 ## Detection
 
-The heartbeat is designed to catch this: it pings Healthchecks only while every feed has had a successful cut within three intervals, so a silent stream stops the pings and Healthchecks emails the owner after about 3 minutes (runbook, `ingest-heartbeat-missed`). The ingest log shows the pinging code ran normally (one ping failure, on Dec 15). Whether DOWN emails were sent and seen during the silent days isn't known from here; Healthchecks' history has to be checked by the owner. If they were sent, the gap was in responding to them, not in detecting.
+The heartbeat is designed to catch this: it pings Healthchecks only while every feed has had a successful cut within three intervals, so a silent stream stops the pings and Healthchecks emails the owner a few minutes later (drill 1: about 4). On days that were silent only in part, pings would resume, so the owner would get DOWN and UP pairs rather than one alert. The ingest log can't show whether pings stopped: it records only failed pings (one, on Dec 15), and no ping is attempted while unhealthy. Whether DOWN emails were sent and seen has to come from Healthchecks' history, checked by the owner. If they were sent, the gap was in responding to them, not in detecting.
 
 ## What changed
 
-- An open connection that delivers no frame for 60 s (`SILENCE_S`) is now closed and replaced, and the fetch log records the disconnect with the reason `no frames for 60 s`. Normal gaps are a few seconds (every entity reappears within 6.74 s; the longest gap in the Dec 25 capture was 5.7 s; a new connection's first frame took up to 14 s).
-- The reconnect backoff now resets only after a connection that delivered frames, so a server that accepts and stays silent is retried 1 s, 2 s, 4 s … up to 60 s apart, not every few seconds.
+- An open connection that delivers no frame for 30 s (`SILENCE_S`) is now closed and replaced, and the fetch log records the disconnect with the reason `no frames for 30 s`. Normal gaps are a few seconds (every entity reappears within 6.74 s; the longest gap in the Dec 25 capture was 5.7 s; a new connection's first frame took up to 14 s). A silent spell now costs up to about 45 s of data instead of hours: one or two vehicle-position cuts and at most one trip-updates cut.
+- The reconnect backoff now resets only after a connection that delivered frames. A stream that worked and then went silent reconnects at once; a server that accepts and never sends gets connections about 31 s apart at first, growing to about 90 s (the silence limit plus the backoff, capped at 60 s), instead of one every 31 s forever.
 - Tests reproduce a server that keeps the socket open and stops sending.
 
 ## Still to do

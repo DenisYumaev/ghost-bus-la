@@ -17,7 +17,7 @@ frame = await asyncio.wait_for(ws.recv(decode=False), timeout=self.silence_s)
 <details>
 <summary>Model answer</summary>
 
-It waits for the next frame from the WebSocket, but at most `silence_s` seconds (60 in production). If nothing arrives in time, `wait_for` cancels the wait and raises `TimeoutError`; the code then closes the connection and raises `StreamSilent`, and the connection loop opens a new one. Before this change the wait had no limit, so a connection that stayed open but stopped sending held ingest forever.
+It waits for the next frame from the WebSocket, but at most `silence_s` seconds (30 in production). If nothing arrives in time, `wait_for` cancels the wait and raises `TimeoutError`; the code then closes the connection and raises `StreamSilent`, and the connection loop opens a new one. Before this change the wait had no limit, so a connection that stayed open but stopped sending held ingest forever.
 
 </details>
 
@@ -43,11 +43,11 @@ A ping checks that the other side is there and the connection works, not that it
 <details>
 <summary>Model answer</summary>
 
-Against a server that accepts connections but never sends, ingest would connect, wait 60 s, disconnect, and reconnect almost at once, forever: about one new connection a minute per stream, on a server whose limits are undocumented and whose owner we depend on. Resetting only after a connection that delivered frames makes those attempts back off to the 60 s cap between tries, and a test asserts the attempt numbers grow.
+Against a server that accepts connections but never sends, ingest would connect, wait 30 s, disconnect, and reconnect almost at once, forever: about two new connections a minute per stream, on a server whose limits are undocumented and whose owner we depend on. Resetting only after a connection that delivered frames makes those attempts back off to the 60 s cap between tries, and a test asserts the attempt numbers grow.
 
 </details>
 
-## 4. Why 60 seconds, and what does a shorter limit cost?
+## 4. Why 30 seconds, and what do a longer and a shorter limit cost?
 
 **Your answer:**
 
@@ -56,7 +56,7 @@ Against a server that accepts connections but never sends, ingest would connect,
 <details>
 <summary>Model answer</summary>
 
-Normal silence is a few seconds: every entity reappears within 6.74 s, the longest gap in a 30 s capture was 5.7 s, and a new connection's first frame took up to 14 s. 60 s clears all of these with room to spare, and equals one trip-updates interval, so a silent spell costs at most one partial snapshot. A much shorter limit would cut off healthy connections during a normal pause or right after connecting, producing partial snapshots and extra connections for no gain.
+Normal silence is a few seconds: every entity reappears within 6.74 s, the longest gap in a 30 s capture was 5.7 s, and a new connection's first frame took up to 14 s. 30 s clears all of these with room to spare and is the vehicle-positions interval. A silent spell then costs up to about 45 s (the limit plus the new connection's first frame): one or two vehicle-position cuts and at most one trip-updates cut. A longer limit (60 s was the first draft) costs whole extra cuts on every spell. A much shorter one would cut off healthy connections during a normal pause or right after connecting, producing partial snapshots and extra connections for no gain.
 
 </details>
 

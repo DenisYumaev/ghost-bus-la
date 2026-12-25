@@ -37,7 +37,7 @@ cat ingest.tag   # the SHA currently deployed
 
 - Crash loop from bad config: the logs show `config_error`; fix the `.env` or redeploy.
 - Crash loop from a bug: roll back by deploying the previous SHA (`make deploy-ingest SHA=<previous>`), then fix forward.
-- A stream stuck connected but silent: since 2026-12-25 ingest replaces such a connection by itself after 60 s without a frame (the fetch log shows `disconnect` with the reason `no frames for 60 s`, then `connect`). If cuts stay `network_error` while those reconnects keep happening, Metro is sending nothing to new connections either: treat it as Metro down. A container restart (`... restart ingest`) is still the manual fallback; the spool keeps everything already captured. Background: `docs/incidents/2026-12-25-silent-websocket.md`.
+- A stream stuck connected but silent: since 2026-12-25 ingest replaces such a connection by itself after 30 s without a frame (the fetch log shows `disconnect` with the reason `no frames for 30 s`, then `connect`). If cuts stay `network_error` while those reconnects keep happening, Metro is sending nothing to new connections either: treat it as Metro down. A container restart (`... restart ingest`) is still the manual fallback; the spool keeps everything already captured. Background: `docs/incidents/2026-12-25-silent-websocket.md`.
 - Metro is down: nothing to fix. Confirm backoff in the logs (`connect_failed` spaced out to 60 s) and note the outage; the fetch log records it, so those trips will be `unknown`, not `missed`.
 - `heartbeat_disabled`: the SSM parameter `/ghost-bus-la/heartbeat-url` is missing or unreadable. Store it, then restart the container.
 

@@ -36,10 +36,12 @@ USER_AGENT = (
 )
 OPEN_TIMEOUT_S = 30
 # How long an open connection may go without a frame before it is replaced. Normal gaps are a
-# few seconds (every entity reappears within 6.74 s, docs/research/ws-cycle-timing.md; a new
-# connection's first frame took up to 14 s on 2026-12-25). One trip-updates interval clears
-# them all, and costs at most one partial snapshot per silent spell.
-SILENCE_S = 60
+# few seconds (every entity reappears within 6.74 s, docs/research/ws-cycle-timing.md; the
+# longest gap in a 30 s capture on 2026-12-25 was 5.7 s; a new connection's first frame took up
+# to 14 s). 30 s, the shorter of the two feeds' intervals, clears them all. A silent spell then
+# costs up to about 45 s of data (the limit, plus up to 14 s for the new connection's first
+# frame): one or two vehicle-position cuts and at most one trip-updates cut.
+SILENCE_S = 30
 
 
 class StreamSilent(Exception):
