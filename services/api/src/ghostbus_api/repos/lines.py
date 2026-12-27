@@ -7,6 +7,8 @@ from typing import Any
 
 from sqlalchemy import Connection, text
 
+from ghostbus_api.db import storable_text
+
 
 def normalize_slug(slug: str) -> str:
     """Slugs are lowercase (ADR-028); accept any case in URLs."""
@@ -46,12 +48,12 @@ FIND_DIRECTION = """
 def find_line(con: Connection, slug: str, today: date) -> dict[str, Any] | None:
     """`today` is the Los Angeles calendar date (hard rule 5: rider-facing lookups use the local
     day). Between midnight and the end of the previous service day on a service-change date this
-    already picks the new version; only headsign and name could differ."""
-    row = (
-        con.execute(text(FIND_LINE), {"today": today, "slug": normalize_slug(slug)})
-        .mappings()
-        .first()
-    )
+    already picks the new version; only headsign and name could differ. A slug
+    PostgreSQL can't hold is no line."""
+    slug = normalize_slug(slug)
+    if not storable_text(slug):
+        return None
+    row = con.execute(text(FIND_LINE), {"today": today, "slug": slug}).mappings().first()
     return dict(row) if row else None
 
 
