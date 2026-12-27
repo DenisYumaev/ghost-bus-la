@@ -3,7 +3,7 @@
 - **Detected:** 2026-12-25, by reading snapshot counts in S3 during a status review. Not by an alert we can confirm (see "Detection").
 - **Window:** from about Dec 11 to Dec 25 (UTC), intermittently; worst on Dec 20–22 and Dec 24.
 - **Impact:** about 7.1 days of trip updates and 7.6 days of vehicle positions were never captured between Dec 11 and Dec 24. Metro's realtime feed shows only the present, so that history can't be recovered. Nothing stored was lost or changed; the site and API kept serving (with old data). No rider was affected: alerts aren't live.
-- **Status:** cause in our code fixed in the PR that adds this note (`fix/ingest-reconnect-on-silence`); the fix reaches the VM with the next ingest deploy, which needs the owner's go-ahead.
+- **Status:** cause in our code fixed in the PR that adds this note (`fix/ingest-reconnect-on-silence`); deployed: ingest runs `4e35cee` (the merge of #81) since about 2026-12-25 22:00 UTC.
 
 ## What happened
 
@@ -50,7 +50,7 @@ The heartbeat is designed to catch this: it pings Healthchecks only while every 
 
 ## Still to do
 
-- Deploy the fix to the VM (`make deploy-ingest`; owner approval).
+- ~~Deploy the fix to the VM.~~ Done: ingest runs image `4e35cee` (the merge of #81), up since about 2026-12-25 22:00 UTC (checked 2026-12-27).
 - Owner: check Healthchecks' history for Dec 11–25.
-- The outcomes for those service dates must come out `unknown`, not `missed`: feed health (ADR-024) should mark the silent five-minute buckets unhealthy. Check when the data refresh runs.
+- The outcomes for those service dates must come out `unknown`, not `missed`. Checked on a fully dark day only (2026-12-27, after the refresh to Dec 25): line 754 on Dec 21 is 166 scheduled, 166 `unknown`, 0 `missed`, reconciliation ok (`scripts/line_day_summary.py 754 2026-12-21`); on Dec 3, a normal day, 160 ran, 6 partial, 0 unknown. The gaps also understate advance notice for 271 cancellations: see the rerun in `docs/research/advance-notice.md`. Still open: the partly silent days. Missed trips jump on Dec 12–14 (`docs/ideas.md`), and Dec 12 had only part of its trip updates.
 - Consider an S3-side check that doesn't depend on ingest at all: an alert when a day's snapshot count falls below, say, 90% of the expected cuts.
