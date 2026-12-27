@@ -151,20 +151,65 @@ describe("VerifyLink", () => {
       expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
     });
 
-    it("forgets it and shows the account when it was already saved", async () => {
-      answers({ ok: false, status: 409, title: "Already saved" });
-      open(`#token=${TOKEN}`);
-      render(<VerifyLink apiUrl={API} />);
-      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account"));
-      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
-    });
+    it.each(["Already saved", "Too many commutes"])(
+      "forgets it and shows the account after a 409 %s",
+      async (title) => {
+        answers({ ok: false, status: 409, title });
+        open(`#token=${TOKEN}`);
+        render(<VerifyLink apiUrl={API} />);
+        await waitFor(() => expect(replace).toHaveBeenCalledWith("/account"));
+        expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+      },
+    );
 
-    it("keeps it and returns to the builder when the save fails", async () => {
-      answers({ ok: false, status: 503 });
+    it.each([
+      { ok: false, status: 503 },
+      { ok: false, status: 0 },
+      { ok: false, status: 401 },
+      { ok: false, status: 422, title: "Not a stop on this line" },
+      { ok: false, status: 422, title: "Invalid parameters" },
+    ])("keeps it and returns to the builder when the save fails (%j)", async (answer) => {
+      answers(answer);
       open(`#token=${TOKEN}`);
       render(<VerifyLink apiUrl={API} />);
       await waitFor(() => expect(replace).toHaveBeenCalledWith("/alerts/new"));
       expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).not.toBeNull();
+    });
+
+    it("says it is saving the commute while it does", async () => {
+      let finish: (v: unknown) => void = () => {};
+      call.mockImplementation(async (_u: string, _m: string, path: string) =>
+        path === "/v1/commutes" ? new Promise((r) => (finish = r)) : { ok: true, data: null },
+      );
+      open(`#token=${TOKEN}`);
+      render(<VerifyLink apiUrl={API} />);
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "Signed in. Saving your commute…",
+      );
+      finish({ ok: true, data: { id: "c1" } });
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account?saved=1"));
+    });
+
+    it("posts the commute once, after a retried sign-in and in StrictMode", async () => {
+      let first = true;
+      call.mockImplementation(async (_u: string, _m: string, path: string) => {
+        if (path === "/v1/auth/verify" && first) {
+          first = false;
+          return { ok: false, status: 503 };
+        }
+        return path === "/v1/commutes"
+          ? { ok: true, data: { id: "c1" } }
+          : { ok: true, data: null };
+      });
+      open(`#token=${TOKEN}`);
+      render(
+        <StrictMode>
+          <VerifyLink apiUrl={API} />
+        </StrictMode>,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account?saved=1"));
+      expect(call.mock.calls.filter((c) => c[2] === "/v1/commutes")).toHaveLength(1);
     });
   });
 });

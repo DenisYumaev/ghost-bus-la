@@ -18,7 +18,7 @@ import { Announce } from "@/components/account/Announce";
 import { SignInForm } from "@/components/account/SignInForm";
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
-import { type Draft, loadDraft, saveDraft } from "@/lib/commuteDraft";
+import { type Draft, clearDraft, loadDraft, saveDraft } from "@/lib/commuteDraft";
 import { HHMM, MAX_COMMUTES, unprintable } from "@/lib/commutes";
 import { type MessageKey, t } from "@/lib/messages";
 
@@ -133,15 +133,15 @@ export function CommuteBuilder({
     setStop("");
     if (!slug) {
       setDirections({ status: "idle" });
-      return false;
+      return null;
     }
     setDirections({ status: "loading" });
     const o = await call<Schemas["LineDetail"]>(apiUrl, "GET", "/v1/lines/{line}", undefined, {
       line: slug,
     });
-    if (ask !== latest.current) return false;
+    if (ask !== latest.current) return null;
     setDirections(o.ok ? { status: "ready", items: o.data.directions } : { status: "error" });
-    return o.ok;
+    return o.ok ? o.data.directions : null;
   }
 
   async function chooseDirection(id: number, forLine = line) {
@@ -153,19 +153,25 @@ export function CommuteBuilder({
     const o = await call<Schemas["StopList"]>(
       apiUrl, "GET", "/v1/lines/{line}/stops", undefined, { line: forLine }, { direction_id: id },
     ); // prettier-ignore
-    if (ask !== latest.current) return false;
+    if (ask !== latest.current) return null;
     setStops(o.ok ? { status: "ready", items: o.data.stops } : { status: "error" });
-    return o.ok;
+    return o.ok ? o.data.stops : null;
   }
 
   /** Fill the form from a draft, loading its line's directions and stops on the way. */
   async function restore(d: Draft) {
-    if (!(await chooseLine(d.line)) || !(await chooseDirection(d.direction_id, d.line))) return;
-    setStop(d.stop_id);
+    // A line no longer listed: nothing to restore into.
+    if (!lines.some((l) => l.line_slug === d.line)) return;
+    // Days, window and name don't depend on what loads next, so a failed load keeps them.
     setDays(new Set(d.days_of_week));
     setFrom(d.window_start_local);
     setTo(d.window_end_local);
     setLabel(d.label);
+    const found = await chooseLine(d.line);
+    if (!found?.some((x) => x.direction_id === d.direction_id)) return;
+    const stopsFound = await chooseDirection(d.direction_id, d.line);
+    // Only a stop the line still serves: a hidden stale value would be sent on save.
+    if (stopsFound?.some((x) => x.stop_id === d.stop_id)) setStop(d.stop_id);
   }
 
   function toggle(day: number) {
@@ -208,6 +214,9 @@ export function CommuteBuilder({
     setSaving(true);
     const o = await call(apiUrl, "POST", "/v1/commutes", body);
     setSaving(false);
+    // Saved, already saved, or never savable (at the limit): the draft has done its job, and
+    // a rider's stop and times shouldn't stay in the tab.
+    if (o.ok || o.status === 409) clearDraft();
     if (o.ok) return router.push("/account?saved=1");
     if (o.status === 401) return setMe("out");
     fail(refusal(o.status, o.title));

@@ -17,7 +17,7 @@ import { t } from "@/lib/messages";
 import { Announce } from "./Announce";
 
 type Verdict = "signedIn" | "used" | "unavailable";
-type State = "working" | "used" | "unavailable";
+type State = "working" | "saving" | "used" | "unavailable";
 
 const action = "inline-flex min-h-11 items-center underline";
 
@@ -48,7 +48,8 @@ async function destination(apiUrl: string): Promise<string> {
     clearDraft();
     return "/account?saved=1";
   }
-  if (saved.status === 409 && saved.title === "Already saved") {
+  // Already saved, or never savable (at the limit): the account page shows the list either way.
+  if (saved.status === 409) {
     clearDraft();
     return "/account";
   }
@@ -65,6 +66,7 @@ export function VerifyLink({ apiUrl }: { apiUrl: string }) {
   const started = useRef(false);
 
   async function afterSignIn() {
+    if (loadDraft() !== null) setState("saving");
     router.replace(await destination(apiUrl));
   }
 
@@ -88,6 +90,7 @@ export function VerifyLink({ apiUrl }: { apiUrl: string }) {
   }
 
   if (state === "working") return <p role="status">{t("verify.working")}</p>;
+  if (state === "saving") return <p role="status">{t("verify.saving")}</p>;
   if (state === "unavailable") {
     return (
       <Announce role="alert">

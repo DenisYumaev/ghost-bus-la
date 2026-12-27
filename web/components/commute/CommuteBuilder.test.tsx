@@ -62,6 +62,8 @@ beforeEach(() => {
   call.mockReset();
   push.mockReset();
 });
+// A draft left by one test must never fill in the next one's form.
+afterEach(() => window.sessionStorage.clear());
 
 describe("CommuteBuilder", () => {
   it("walks from line to direction to stop, then saves and goes to the account", async () => {
@@ -374,6 +376,81 @@ describe("CommuteBuilder", () => {
     expect((screen.getByLabelText("Mon") as HTMLInputElement).checked).toBe(false);
     expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("09:30");
     expect((screen.getByLabelText("Name (optional)") as HTMLInputElement).value).toBe("To work");
-    window.sessionStorage.clear();
+  });
+
+  describe("restoring a draft", () => {
+    const DRAFT = {
+      label: "To work", line: "720", direction_id: 0, stop_id: "5397",
+      days_of_week: [5, 6], window_start_local: "09:30", window_end_local: "10:00",
+    }; // prettier-ignore
+    const keep = (d: object) =>
+      window.sessionStorage.setItem("ghostbus.commuteDraft", JSON.stringify(d));
+
+    it("forgets the draft once the commute is saved", async () => {
+      keep(DRAFT);
+      api();
+      render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+      await waitFor(() =>
+        expect((screen.getByLabelText("Boarding stop") as HTMLSelectElement).value).toBe("5397"),
+      );
+      save();
+      await waitFor(() => expect(push).toHaveBeenCalledWith("/account?saved=1"));
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+    });
+
+    it.each(["Already saved", "Too many commutes"])("forgets it after a 409 %s", async (title) => {
+      keep(DRAFT);
+      api({ "POST /v1/commutes": { ok: false, status: 409, title } });
+      render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+      await waitFor(() =>
+        expect((screen.getByLabelText("Boarding stop") as HTMLSelectElement).value).toBe("5397"),
+      );
+      save();
+      await screen.findByRole("alert");
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+    });
+
+    it("keeps the days, times and name when the stops fail to load, and after Try again", async () => {
+      keep(DRAFT);
+      api({ "GET /v1/lines/{line}/stops": { ok: false, status: 503 } });
+      render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+      await screen.findByRole("alert");
+      api();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByLabelText("Boarding stop");
+      fireEvent.change(screen.getByLabelText("Boarding stop"), { target: { value: "5397" } });
+      expect((screen.getByLabelText("Sat") as HTMLInputElement).checked).toBe(true);
+      expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("09:30");
+      expect((screen.getByLabelText("Name (optional)") as HTMLInputElement).value).toBe("To work");
+    });
+
+    it("doesn't keep a stop the line no longer serves", async () => {
+      keep({ ...DRAFT, stop_id: "gone" });
+      api();
+      render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+      const select = (await screen.findByLabelText("Boarding stop")) as HTMLSelectElement;
+      expect(select.value).toBe("");
+      expect(screen.queryByRole("button", { name: "Save commute" })).toBeNull();
+    });
+
+    it("ignores a draft for a line no longer listed", async () => {
+      keep({ ...DRAFT, line: "999" });
+      api();
+      render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+      await screen.findByLabelText("Line");
+      expect((screen.getByLabelText("Line") as HTMLSelectElement).value).toBe("");
+      expect(call).not.toHaveBeenCalledWith(API, "GET", "/v1/lines/{line}", undefined, {
+        line: "999",
+      });
+    });
+
+    it("leaves the draft alone when sent from a line page", async () => {
+      keep(DRAFT);
+      api();
+      render(<CommuteBuilder apiUrl={API} lines={LINES} initialLine="2" />);
+      await screen.findByLabelText("Toward Santa Monica"); // the mock's directions, for line 2
+      expect((screen.getByLabelText("Line") as HTMLSelectElement).value).toBe("2");
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).not.toBeNull();
+    });
   });
 });

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
+import { clearDraft } from "@/lib/commuteDraft";
 import type { Schemas } from "@/lib/api/client";
 import { t } from "@/lib/messages";
 
@@ -97,6 +98,8 @@ export function Account({ apiUrl, saved = false }: { apiUrl: string; saved?: boo
   /** Sign out or delete. A 401 means the session was already gone, which is the same result. */
   async function leave(method: "POST" | "DELETE", path: "/v1/auth/logout" | "/v1/me") {
     setState({ ...signedIn, busy: true, failed: false });
+    // Leaving: an unfinished commute in this tab (lib/commuteDraft.ts) goes too.
+    clearDraft();
     const outcome = await call(apiUrl, method, path);
     if (outcome.ok) {
       setState({ step: "signedOut", notice: method === "DELETE" ? "deleted" : "signedOut" });

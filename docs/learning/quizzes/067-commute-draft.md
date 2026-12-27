@@ -63,7 +63,7 @@ HTML doesn't allow one form inside another. React builds the elements anyway, an
 <details>
 <summary>Model answer</summary>
 
-The rider's choices would be lost for a reason that wasn't theirs (the API was briefly down, the stop changed with a new schedule), and they'd have to start over. Keeping the draft and sending them to the builder, which fills itself in from it, turns the failure into one more click on "Save commute", where the real reason is then shown.
+The rider's choices would be lost for a reason that wasn't theirs (the API was briefly down, the stop changed with a new schedule), and they'd have to start over. Keeping the draft and sending them to the builder, which fills itself in from it, turns the failure into one more click on "Save commute", where the real reason is then shown. The exception is a failure that can never succeed (a 409: already saved, or at the limit): then the draft is cleared and the rider goes to the account page.
 
 </details>
 
