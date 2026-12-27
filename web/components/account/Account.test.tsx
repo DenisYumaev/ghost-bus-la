@@ -197,4 +197,13 @@ describe("Account", () => {
     await screen.findByText(/Signed in as/);
     expect(screen.queryByText(/Commute saved/)).toBeNull();
   });
+
+  it("forgets an unfinished commute when the rider signs out", async () => {
+    window.sessionStorage.setItem("ghostbus.commuteDraft", "{}");
+    call.mockResolvedValueOnce(SIGNED_IN).mockResolvedValueOnce({ ok: true, data: null });
+    render(<Account apiUrl={API} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await screen.findByLabelText("Email address");
+    expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+  });
 });

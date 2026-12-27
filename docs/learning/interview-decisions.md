@@ -536,6 +536,16 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **What's honest to leave out:** the spec asks to show the scheduled trips in the window. That needs an API for trips at a stop, which doesn't exist; faking it from the line's stops would be wrong. It is recorded as not built.
 - **Record:** web spec section 5 ("Builder as built"); `web/components/commute/CommuteBuilder.tsx`; quiz 066.
 
+### 15ar. Keeping an unfinished commute through sign-in (M3)
+
+- **Decision:** a signed-out rider can fill the builder, ask for a sign-in link, and find the commute saved after clicking it. The values wait in `sessionStorage`; the verify page saves them once the rider is signed in.
+- **Why `sessionStorage`:** it belongs to this browser tab and disappears when the tab closes, which is the life of a draft. The emailed link opens in the same browser, so the draft is there. On another device it isn't, and the rider fills the form again; the spec accepts that rather than a server-side draft, which would mean storing a commute for someone who isn't signed in yet.
+- **Treat stored data as untrusted:** storage can be disabled or full (every access is in try/catch), and what's in it is whatever was left there (it is checked field by field and ignored if it isn't a draft). The server validates it again anyway.
+- **What each outcome does:** saved → account with a confirmation; already saved, or at the 10-commute limit → account (the draft is cleared: it can't be saved); anything else → back to the builder, filled in from the draft. The builder restores the days, window and name first, so a failed load of the stops keeps them, and it keeps the stop only if the line still serves it.
+- **When the draft is cleared:** after any save that settles it (201 or a 409), and when the rider signs out or deletes the account. The review found my first version never cleared it after the builder's own save, so it refilled the form on every later visit and left a rider's stop and times in the tab.
+- **A bug found while building it:** the first builder rendered the sign-in form inside its own `<form>`. HTML forms can't nest; the inner form's submit bubbled to the outer one, so asking for a link also tried to save the commute. The sign-in block now sits outside, and a test asserts asking for a link sends no save.
+- **Record:** web spec section 5; `web/lib/commuteDraft.ts`; `web/components/account/VerifyLink.tsx`; quiz 067.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

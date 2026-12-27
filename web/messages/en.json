@@ -175,5 +175,6 @@
   "builder.error.time": "Enter a time as hours and minutes.",
   "builder.error.label": "The name can't contain tabs, line breaks or invisible characters.",
   "builder.error.invalid": "Something in the form wasn't accepted. Check the times and the name, then try again.",
-  "builder.noLines": "No lines are published yet."
+  "builder.noLines": "No lines are published yet.",
+  "verify.saving": "Signed in. Saving your commute…"
 }
