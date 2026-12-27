@@ -1,6 +1,13 @@
 """Measure how far ahead Metro announces a cancellation (the M1 product gate, SPEC 2.6).
 
-    uv run python scripts/research_advance_notice.py [data/ghostbus.duckdb]
+    uv run python scripts/research_advance_notice.py [--exclude-gap-stamped] [data/ghostbus.duckdb]
+
+The gate's statistic (ADR-033) is computed over every announced cancellation: run without
+flags for it. --exclude-gap-stamped is a sensitivity check only. It leaves out cancellations
+whose final episode was first fetched at the fetch that ended a gap of more than GAP_S
+between trip-update fetches: those may have been announced at any time during the gap, so
+their notice is unknown and can only be understated. The silent-connection incident of
+about Dec 11-25, 2026 (docs/incidents/2026-12-25-silent-websocket.md) made many such gaps.
 
 Reads the local dbt build (make dbt-sync, make dbt); read-only. The query behind
 docs/research/advance-notice.md and ADR-033 (hard rule 11).
@@ -22,7 +29,34 @@ import sys
 
 import duckdb
 
-DB = sys.argv[1] if len(sys.argv) > 1 else "data/ghostbus.duckdb"
+_flags = [a for a in sys.argv[1:] if a.startswith("-")]
+if set(_flags) - {"--exclude-gap-stamped"}:
+    sys.exit(f"unknown option(s): {', '.join(sorted(set(_flags) - {'--exclude-gap-stamped'}))}")
+EXCLUDE_GAP_STAMPED = "--exclude-gap-stamped" in _flags
+_paths = [a for a in sys.argv[1:] if not a.startswith("-")]
+DB = _paths[0] if _paths else "data/ghostbus.duckdb"
+
+# A gap between trip-update fetches longer than this many seconds (they are cut every 60).
+GAP_S = 150
+
+# Announced trips (schedule-side keys, through the crosswalk; hard rule 6) whose final
+# cancellation episode was first fetched at the fetch that ended a gap.
+GAP_STAMPED = f"""
+    SELECT x.service_date, x.schedule_version, x.scheduled_trip_id AS trip_id
+    FROM stg_cancellations c
+    JOIN int_trip_crosswalk x
+        ON x.trip_id = c.trip_id AND x.service_date = c.service_date
+       AND x.match_method <> 'unmatched'
+    JOIN (SELECT fetched_at, lag(fetched_at) OVER (ORDER BY fetched_at) AS prev
+          FROM (SELECT DISTINCT fetched_at FROM stg_trip_reports)) f
+        ON f.fetched_at = c.first_seen_at
+    WHERE date_diff('second', f.prev, f.fetched_at) > {GAP_S}
+"""
+_EXCLUDE = f"""
+    AND NOT EXISTS (SELECT 1 FROM ({GAP_STAMPED}) g
+                    WHERE g.service_date = o.service_date
+                      AND g.schedule_version = o.schedule_version AND g.trip_id = o.trip_id)
+"""
 
 # The gate's threshold (SPEC 2.6): a median under this many minutes demotes alerts.
 GATE_MIN = 10
@@ -32,12 +66,13 @@ TOO_LATE_MIN = 2
 BOOTSTRAP_DRAWS = 5000
 BOOTSTRAP_SEED = 20261209
 
-ANNOUNCED = """
+ANNOUNCED = f"""
     SELECT o.service_date, o.schedule_version, o.trip_id, o.outcome, d.day_type,
            o.advance_notice_s / 60.0 AS notice_min
     FROM fct_trip_outcomes o
     JOIN int_service_day_types d USING (service_date)
     WHERE o.announced
+    {_EXCLUDE if EXCLUDE_GAP_STAMPED else ""}
 """
 
 # One row per announced trip per stop visit (stop_sequence): the notice a rider waiting
@@ -70,9 +105,6 @@ STREAM = f"""
     JOIN stg_cancellations c ON c.trip_id = x.trip_id AND c.service_date = x.service_date
 """
 
-# A gap between trip-update fetches longer than this many seconds (they are cut every 60).
-GAP_S = 150
-
 STOP_SHARES = f"""
     count(*) AS n, count(stop_notice_min) AS n_with_time,
     round(median(stop_notice_min), 1),
@@ -91,10 +123,23 @@ SHARES = f"""
 """
 
 QUERIES = {
-    "service dates: first, last, count; scheduled trips; announced cancellations": """
+    "whole build: service dates first, last, count; scheduled trips; announced "
+    "cancellations; of which gap-stamped": f"""
         SELECT min(service_date), max(service_date), count(DISTINCT service_date),
-               count(*), count(*) FILTER (WHERE announced)
+               count(*), count(*) FILTER (WHERE announced),
+               (SELECT count(*) FROM fct_trip_outcomes o WHERE o.announced
+                  AND EXISTS (SELECT 1 FROM ({GAP_STAMPED}) g
+                              WHERE g.service_date = o.service_date
+                                AND g.schedule_version = o.schedule_version
+                                AND g.trip_id = o.trip_id))
         FROM fct_trip_outcomes""",
+    "gap-stamped announced cancellations by service date (whole build)": f"""
+        SELECT service_date, count(*) FROM ({GAP_STAMPED}) g
+        JOIN fct_trip_outcomes o USING (service_date, schedule_version, trip_id)
+        WHERE o.announced GROUP BY 1 ORDER BY 1""",
+    "schedule versions: version, first and last service date in force": """
+        SELECT schedule_version, min(service_date), max(service_date)
+        FROM fct_trip_outcomes GROUP BY 1 ORDER BY 2""",
     "notice at the first stop, minutes: p10 / p25 / p50 / p75 / p90": f"""
         SELECT quantile_cont(notice_min, [0.1, 0.25, 0.5, 0.75, 0.9]) FROM ({ANNOUNCED})""",
     f"all: n, median, share at or after the start, share >= {GATE_MIN} / 30 / 60 min": f"""
@@ -219,6 +264,11 @@ def cluster_bootstrap(
 
 def main() -> None:
     con = duckdb.connect(DB, read_only=True)
+    if EXCLUDE_GAP_STAMPED:
+        print(
+            "--exclude-gap-stamped: a SENSITIVITY CHECK, not the gate's statistic. Every query "
+            "below leaves out announced cancellations first fetched right after a gap."
+        )
     for title, sql in QUERIES.items():
         print(f"\n{title}")
         for row in con.execute(sql).fetchall():
