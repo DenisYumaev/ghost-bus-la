@@ -309,7 +309,7 @@ Notes for the build:
 | `serving.line` | schedule version × line | Line list and detail; serve the version in force on the rider's local date |
 | `serving.line_direction` | schedule version × line × direction | Headsigns |
 | `serving.line_stop` | schedule version × line × direction × stop (a loop's repeated stop once; `stop_order` 1..n) | Stop pickers, validation against the version in force on the rider's date |
-| `serving.trip_stop_time` | schedule version × trip × stop sequence | Commute matching; index on (`trip_id`, `stop_id`) |
+| `serving.trip_stop_time` | schedule version × trip × stop sequence, for the versions in force on the newest service date built and the day before, and any later one | Commute matching; index on (`schedule_version`, `trip_id`, `stop_id`). Columns: `stop_id`, `departure_s` (GTFS seconds; the arrival when a stop has no departure) |
 | `serving.schedule_version` | version | Version in force |
 | `serving.reliability` | line × direction × day type × hour × window | Reliability grid |
 | `serving.stop_reliability` (P1) | adds stop | Stop view |
@@ -320,7 +320,7 @@ Notes for the build:
 | `serving.feed_health` | feed × 5 minutes, last 7 days (by the newest bucket) | Status page |
 
 The table list, keys, indexes and row-count guard policy live in `services/publish/src/ghostbus_publish/tables.py`. Not yet built:
-- `serving.trip_stop_time` comes with commute matching (M3); `serving.stop_reliability` is P1.
+- `serving.stop_reliability` is P1. (`serving.trip_stop_time` is built since 2026-12-27, from dbt `dim_trip_stop_time`: about 2.1M rows per schedule version. Older versions are left out because a live cancellation can't match them.)
 - `serving.method_param` (from dbt `dim_method_params`, plus `dim_method_params_nightly` for the bootstrap settings, rebuilt with the intervals) feeds `GET /v1/meta/method`, so the method page can't drift from the values that built the numbers. Sensitivity runs must be full builds; a test fails if a new threshold var is neither listed nor excluded with a reason.
 - `serving.cancellation_current` (dbt `fct_current_cancellations`, every open-date build) feeds `GET /v1/cancellations/current` in M2: trips still canceled at the newest decoded trip-update fetch, returned with `as_of` (from `serving.cancellation_as_of`, present even when the list is empty) and `stale`, cached 60 s. Only the open-date build publishes these two tables (ADR-029). M3 switches the endpoint to the detector's events.
 

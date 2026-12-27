@@ -35,6 +35,16 @@ TABLES: tuple[ServingTable, ...] = (
         max_change=None,
     ),
     ServingTable(
+        "trip_stop_time",
+        # Commute matching (alerts spec section 4): the departure at the rider's stop. Only
+        # the versions matching can still need (dim_trip_stop_time), about 2.1M rows each.
+        "SELECT * FROM dim_trip_stop_time",
+        key=("schedule_version", "trip_id", "stop_sequence"),
+        # The detector looks up one trip at one stop in the version in force.
+        indexes=(("schedule_version", "trip_id", "stop_id"),),
+        max_change=None,  # doubles while a new ZIP waits to start, halves once the old one ends
+    ),
+    ServingTable(
         "reliability",
         "SELECT * FROM fct_reliability",
         key=("line", "direction_id", "time_window", "day_type", "hour_local"),

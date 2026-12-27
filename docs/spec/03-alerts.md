@@ -60,8 +60,12 @@ If a snapshot fails to parse, or its schema fingerprint isn't approved, the dete
 A commute matches an event when the canceled trip is scheduled to depart the commute's stop, on one of the commute's days, inside the commute's time window.
 
 - Resolve the trip's departure time at the rider's stop from `serving.trip_stop_time` for the schedule version in force. Convert with the service-date rule (pipeline spec, section 5) to a UTC timestamp, then to local calendar date and time in `America/Los_Angeles`.
+- **A trip that serves the rider's stop twice** (loop routes: 986 trip-stop pairs in the Nov 15 schedule): the earliest visit that matches the commute's day and window is the one alerted, so `stop_departure_at` is deterministic. Still one alert per (commute, event): the `dedupe_key` has no stop sequence.
+- **At a service change** the trips of yesterday's service date (up to about 27:00) still belong to yesterday's version, so `serving.trip_stop_time` keeps the version in force on the newest service date built and on the day before, plus any later one.
 - Compare **local calendar day and time at the rider's stop**, not the service date. A trip at 25:10 on Friday's service date departs at 01:10 on Saturday, and matches a Saturday commute.
 - Trip IDs in the stream matched the schedule exactly in the probe, so matching is by `trip_id`. If a canceled trip's ID isn't in the schedule version in force, don't guess: record the event, send no alert, and count it in `cancellation_events_unmatched`. A rising count usually means a new schedule version hasn't been loaded.
+
+`serving.trip_stop_time` holds `departure_s` (GTFS seconds), not a UTC time. The detector reads the candidate rows for (version, trip, rider's stop), converts each with `ghostbus_core.service_date.to_utc` and the event's service date, and applies the day and window there, so the service-date rule has one implementation. In the sketch below, `departure_utc` stands for that converted value; the real insert takes it as a parameter.
 
 Sketch (the owner writes the real query; see learning spec):
 
