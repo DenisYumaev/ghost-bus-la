@@ -309,7 +309,7 @@ Notes for the build:
 | `serving.line` | schedule version × line | Line list and detail; serve the version in force on the rider's local date |
 | `serving.line_direction` | schedule version × line × direction | Headsigns |
 | `serving.line_stop` | schedule version × line × direction × stop (a loop's repeated stop once; `stop_order` 1..n) | Stop pickers, validation against the version in force on the rider's date |
-| `serving.trip_stop_time` | schedule version × trip × stop sequence, for the version in force on the newest service date built and any later one | Commute matching; index on (`trip_id`, `stop_id`). Columns: `stop_id`, `departure_s` (GTFS seconds; the arrival when a stop has no departure) |
+| `serving.trip_stop_time` | schedule version × trip × stop sequence, for the versions in force on the newest service date built and the day before, and any later one | Commute matching; index on (`schedule_version`, `trip_id`, `stop_id`). Columns: `stop_id`, `departure_s` (GTFS seconds; the arrival when a stop has no departure) |
 | `serving.schedule_version` | version | Version in force |
 | `serving.reliability` | line × direction × day type × hour × window | Reliability grid |
 | `serving.stop_reliability` (P1) | adds stop | Stop view |

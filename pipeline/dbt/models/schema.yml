@@ -476,7 +476,8 @@ models:
   - name: dim_trip_stop_time
     description: >
       One row per stop of each trip, in the schedule versions commute matching can still need:
-      the one in force on the newest service date and any later one (alerts spec section 4).
+      those in force on the newest service date or the day before, and any later one (alerts
+      spec section 4).
       departure_s is GTFS seconds (the arrival when a stop has no departure time); the detector
       turns it into a time with the service-date rule. Feeds serving.trip_stop_time.
     data_tests:
@@ -486,11 +487,10 @@ models:
       - name: stop_id
         data_tests: [not_null]
       - name: departure_s
-        # A stop with no time can't be matched: the rider at it would get no alert. Metro's
-        # schedule has none so far; a warning, so a new ZIP with some doesn't stop the build.
-        data_tests:
-          - not_null:
-              config: {severity: warn}
+        # A stop with neither time can't be matched, and its riders would silently get no
+        # alerts. Metro's Nov 15 schedule has none (0 of 2,106,179); if a new ZIP has some,
+        # the build stops and someone decides (interpolate, or refuse the stop in the builder).
+        data_tests: [not_null]
 
 unit_tests:
   - name: dim_trip_stop_time_keeps_only_the_versions_matching_can_need
@@ -503,10 +503,11 @@ unit_tests:
           - {service_date: "2026-12-14", schedule_version: B}
       - input: ref('dim_schedule_version')
         rows:
-          # A ended before the newest date; B is in force; X was never in force (an empty range).
+          # A ended two days before the newest date; B is in force; X lost to B before it
+          # started (an empty range after the newest date: only ever_in_force excludes it).
           - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
           - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
-          - {version_id: X, valid_from: "2026-11-20", valid_to: "2026-11-19", ever_in_force: false}
+          - {version_id: X, valid_from: "2026-12-21", valid_to: "2026-12-20", ever_in_force: false}
       - input: ref('dim_stop_times')
         rows:
           - {schedule_version: A, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25200}
@@ -520,6 +521,27 @@ unit_tests:
         - {schedule_version: B, trip_id: t1, stop_sequence: 2, stop_id: S2, departure_s: 25800}
         # 25:20 on the service date: past midnight stays in GTFS seconds; the detector converts.
         - {schedule_version: B, trip_id: t2, stop_sequence: 1, stop_id: S1, departure_s: 91200}
+
+  - name: dim_trip_stop_time_keeps_yesterdays_version_on_a_new_schedules_first_day
+    model: dim_trip_stop_time
+    given:
+      - input: ref('int_service_dates')
+        rows:
+          - {service_date: "2026-12-12", schedule_version: A}
+          - {service_date: "2026-12-13", schedule_version: B}
+      - input: ref('dim_schedule_version')
+        rows:
+          # Dec 13 is B's first day; A's Dec 12 trips still run past midnight into Dec 13.
+          - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
+          - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
+      - input: ref('dim_stop_times')
+        rows:
+          - {schedule_version: A, trip_id: night, stop_sequence: 1, stop_id: S1, arrival_s: 93600, departure_s: 93600}
+          - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25260}
+    expect:
+      rows:
+        - {schedule_version: A, trip_id: night, stop_sequence: 1, stop_id: S1, departure_s: 93600}
+        - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, departure_s: 25260}
 
   - name: dim_trip_stop_time_keeps_a_version_that_starts_after_the_newest_date
     model: dim_trip_stop_time

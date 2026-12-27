@@ -548,9 +548,10 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 
 ### 15as. Which stop times the serving database gets (M3)
 
-- **Decision:** `serving.trip_stop_time` holds every stop of every trip, but only for the schedule versions commute matching can still need: the one in force on the newest service date built, and any version that starts later. About 2.1M rows per version.
+- **Decision:** `serving.trip_stop_time` holds every stop of every trip, but only for the schedule versions commute matching can still need: those in force on the newest service date built or the day before, and any version that starts later. About 2.1M rows per version.
 - **Why not every version:** the detector matches a cancellation announced now, so only today's version (and tomorrow's, at a service change) can apply. Every past version would add another 2.1M rows to a database limited to 768 MB of memory, for lookups that never happen.
-- **Why keep a later version:** the day before a service change, Metro publishes the new ZIP; a trip canceled just after midnight belongs to the new version. Keeping "in force now or later" covers that without knowing the clock.
+- **Why keep yesterday's and a later version:** a service date runs past midnight (to about 27:00), so on a new schedule's first day the old schedule's late trips are still running; and the day before a change, the new ZIP is already published. The SQL review caught my first version, which dropped yesterday's: those late-night cancellations would have matched nothing.
+- **Loop trips:** 986 trip-stop pairs visit the same stop twice; the earliest visit matching the commute is the one alerted, still one alert per (commute, event).
 - **Alternative rejected:** have the detector read stop times from the ZIP itself. That would put GTFS parsing on the hot path and give two places that know the schedule. The warehouse already builds and tests it.
 - **Seconds, not times:** `departure_s` stays GTFS seconds from noon minus 12 h, because times pass 24:00 (hard rule 5); the detector applies the service-date rule once, in Python, where it is property-tested.
 - **Record:** `pipeline/dbt/models/gold/dim_trip_stop_time.sql` (two unit tests and a grain test); `services/publish/src/ghostbus_publish/tables.py`; quiz 068.

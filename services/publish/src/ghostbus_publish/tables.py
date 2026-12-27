@@ -40,7 +40,8 @@ TABLES: tuple[ServingTable, ...] = (
         # the versions matching can still need (dim_trip_stop_time), about 2.1M rows each.
         "SELECT * FROM dim_trip_stop_time",
         key=("schedule_version", "trip_id", "stop_sequence"),
-        indexes=(("trip_id", "stop_id"),),  # the detector looks up one trip at one stop
+        # The detector looks up one trip at one stop in the version in force.
+        indexes=(("schedule_version", "trip_id", "stop_id"),),
         max_change=None,  # doubles while a new ZIP waits to start, halves once the old one ends
     ),
     ServingTable(

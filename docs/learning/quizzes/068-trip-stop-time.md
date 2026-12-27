@@ -8,7 +8,7 @@
 
 ```sql
 where v.ever_in_force
-    and (v.valid_to is null or v.valid_to >= n.service_date)
+    and (v.valid_to is null or v.valid_to >= n.service_date - 1)
 ```
 
 **Your answer:**
@@ -18,11 +18,11 @@ where v.ever_in_force
 <details>
 <summary>Model answer</summary>
 
-Schedule versions that were ever in force (not one that lost to a newer ZIP before starting, whose range is empty) and that haven't ended before the newest service date built: the version in force on that date, plus any that start later. `valid_to is null` is the newest version, which has no end yet.
+Schedule versions that were ever in force (not one that lost to a newer ZIP before starting, whose range is empty) and that were still in force on the day before the newest service date or later: yesterday's version, today's, and any that start later. `valid_to is null` is the newest version, which has no end yet.
 
 </details>
 
-## 2. Why `>=` and not `>`?
+## 2. Why `- 1`?
 
 **Your answer:**
 
@@ -31,7 +31,7 @@ Schedule versions that were ever in force (not one that lost to a newer ZIP befo
 <details>
 <summary>Model answer</summary>
 
-On the last day of a version, `valid_to` equals the newest date and that version is still the one in force. With `>` it would be dropped on its last day, and every cancellation that day would match nothing. The unit test "keeps a version that starts after the newest date" fails if the comparison is changed to `>`.
+A service date runs past midnight: a trip at 26:30 on Saturday's service date departs at 02:30 on Sunday. On the first day of a new schedule, the old schedule's Saturday trips are still running, so a cancellation of one of them needs the old version's stop times. Without `- 1`, the old version is dropped on the new one's first day and those cancellations match nothing. The unit test "keeps yesterday's version on a new schedule's first day" fails without it.
 
 </details>
 
