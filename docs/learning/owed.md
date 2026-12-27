@@ -84,6 +84,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#86](https://github.com/DenisYumaev/ghost-bus-la/pull/86) | M3 web: the rider's commutes on /account | [ ] [065](quizzes/065-commute-list.md) | [ ] | n/a | n/a |
 | [#87](https://github.com/DenisYumaev/ghost-bus-la/pull/87) | M3 web: the commute builder at /alerts/new | [ ] [066](quizzes/066-commute-builder.md) | [ ] | n/a | n/a |
 | [#88](https://github.com/DenisYumaev/ghost-bus-la/pull/88) | M3 web: keep an unfinished commute through sign-in | [ ] [067](quizzes/067-commute-draft.md) | [ ] | n/a | n/a |
+| [#89](https://github.com/DenisYumaev/ghost-bus-la/pull/89) | M3 pipeline: trip stop times for commute matching | [ ] [068](quizzes/068-trip-stop-time.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
