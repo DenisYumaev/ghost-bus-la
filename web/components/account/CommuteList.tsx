@@ -3,9 +3,13 @@
 /**
  * The rider's saved commutes on /account: pause, resume, delete (web spec section 3). Editing
  * days or the window, and adding one, happen in the builder (/alerts/new).
+ *
+ * Two requests on two commutes can be in flight at once, so every update is computed from the
+ * newest state (`update`), never from the snapshot a click handler closed over: otherwise the
+ * second answer would undo the first on screen.
  */
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
@@ -15,11 +19,9 @@ import { t } from "@/lib/messages";
 import { Announce } from "./Announce";
 
 type Commute = Schemas["Commute"];
-type State =
-  | { step: "loading" }
-  | { step: "unavailable" }
-  | { step: "ready"; commutes: Commute[]; busy: string | null; confirming: string | null };
-type Notice = "deleted" | "failed" | null;
+type Ready = { step: "ready"; commutes: Commute[]; busy: string[]; confirming: string | null };
+type State = { step: "loading" } | { step: "unavailable" } | Ready;
+type Notice = "deleted" | "gone" | "failed" | null;
 
 const MAX = 10;
 const button = "min-h-11 rounded border border-border px-3 text-sm font-medium disabled:opacity-60";
@@ -38,20 +40,68 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
   const [state, setState] = useState<State>({ step: "loading" });
   const [notice, setNotice] = useState<Notice>(null);
   const [attempt, setAttempt] = useState(0);
+  // After "Keep it", focus goes back to that commute's Delete button, which replaces the
+  // confirmation the rider was in.
+  const refocus = useRef<string | null>(null);
+  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
     let current = true;
     void call<Schemas["CommuteList"]>(apiUrl, "GET", "/v1/commutes").then((outcome) => {
       if (!current) return;
-      if (outcome.ok)
-        setState({ step: "ready", commutes: outcome.data.commutes, busy: null, confirming: null });
-      else if (outcome.status === 401) onSignedOut();
+      if (outcome.ok) {
+        setState({ step: "ready", commutes: outcome.data.commutes, busy: [], confirming: null });
+      } else if (outcome.status === 401) onSignedOut();
       else setState({ step: "unavailable" });
     });
     return () => {
       current = false;
     };
   }, [apiUrl, attempt, onSignedOut]);
+
+  useEffect(() => {
+    if (refocus.current === null) return;
+    deleteButtons.current.get(refocus.current)?.focus();
+    refocus.current = null;
+  });
+
+  function update(next: (s: Ready) => Partial<Ready>) {
+    setState((s) => (s.step === "ready" ? { ...s, ...next(s) } : s));
+  }
+
+  /** A PATCH or DELETE on one commute. 404: it's already gone, so it leaves the list too. */
+  async function change(c: Commute, method: "PATCH" | "DELETE") {
+    setNotice(null);
+    update((s) => ({ busy: [...s.busy, c.id] }));
+    const body = method === "PATCH" ? { active: !c.active } : undefined;
+    const outcome = await call<Commute>(apiUrl, method, "/v1/commutes/{commute_id}", body, {
+      commute_id: c.id,
+    });
+    const idle = (s: Ready) => s.busy.filter((id) => id !== c.id);
+    if (outcome.ok && method === "PATCH") {
+      update((s) => ({
+        busy: idle(s),
+        commutes: s.commutes.map((x) => (x.id === c.id ? outcome.data : x)),
+      }));
+    } else if (outcome.ok || outcome.status === 404) {
+      update((s) => ({
+        busy: idle(s),
+        confirming: s.confirming === c.id ? null : s.confirming,
+        commutes: s.commutes.filter((x) => x.id !== c.id),
+      }));
+      setNotice(outcome.ok ? "deleted" : "gone");
+    } else if (outcome.status === 401) {
+      onSignedOut();
+    } else {
+      update((s) => ({ busy: idle(s) }));
+      setNotice("failed");
+    }
+  }
+
+  function keep(c: Commute) {
+    refocus.current = c.id;
+    update(() => ({ confirming: null }));
+  }
 
   if (state.step === "loading") return <p role="status">{t("loading")}</p>;
   if (state.step === "unavailable") {
@@ -72,51 +122,25 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
     );
   }
 
-  const ready = state;
-  /** A PATCH or DELETE on one commute. 404: it's already gone, so it leaves the list too. */
-  async function change(c: Commute, method: "PATCH" | "DELETE") {
-    setNotice(null);
-    setState({ ...ready, busy: c.id });
-    const body = method === "PATCH" ? { active: !c.active } : undefined;
-    const outcome = await call<Commute>(apiUrl, method, "/v1/commutes/{commute_id}", body, {
-      commute_id: c.id,
-    });
-    const others = ready.commutes.filter((x) => x.id !== c.id);
-    if (outcome.ok && method === "PATCH") {
-      setState({
-        ...ready,
-        busy: null,
-        commutes: ready.commutes.map((x) => (x.id === c.id ? outcome.data : x)),
-      });
-    } else if (outcome.ok || outcome.status === 404) {
-      setState({ ...ready, busy: null, confirming: null, commutes: others });
-      if (outcome.ok) setNotice("deleted");
-    } else if (outcome.status === 401) {
-      onSignedOut();
-    } else {
-      setState({ ...ready, busy: null });
-      setNotice("failed");
-    }
-  }
-
   return (
     <section className="space-y-3" aria-labelledby="commutes-heading">
       <h2 id="commutes-heading" className="text-xl font-semibold">
         {t("commute.heading")}
       </h2>
-      {notice === "deleted" && (
+      {/* A removed commute takes its buttons with it: the news takes focus instead. */}
+      {(notice === "deleted" || notice === "gone") && (
         <Announce role="status">
-          <p>{t("commute.deleted")}</p>
+          <p>{t(notice === "deleted" ? "commute.deleted" : "commute.gone")}</p>
         </Announce>
       )}
       {notice === "failed" && <p role="alert">{t("account.failed")}</p>}
-      {ready.commutes.length === 0 ? (
+      {state.commutes.length === 0 ? (
         <p>{t("commute.none")}</p>
       ) : (
         <ul className="space-y-3">
-          {ready.commutes.map((c) => {
+          {state.commutes.map((c) => {
             const name = nameOf(c);
-            const busy = ready.busy === c.id;
+            const busy = state.busy.includes(c.id);
             return (
               <li
                 key={c.id}
@@ -132,10 +156,12 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
                 <p className="text-sm">
                   {t("commute.where", { line: c.line, stop: c.stop_id })}
                   <br />
-                  {daysLabel(c.days_of_week)},{" "}
-                  {windowLabel(c.window_start_local, c.window_end_local)}
+                  {t("commute.when", {
+                    days: daysLabel(c.days_of_week),
+                    window: windowLabel(c.window_start_local, c.window_end_local),
+                  })}
                 </p>
-                {ready.confirming === c.id ? (
+                {state.confirming === c.id ? (
                   <Announce className="flex flex-wrap items-center gap-2">
                     <p className="text-sm">{t("commute.deleteWarning")}</p>
                     <button
@@ -150,7 +176,7 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
                       type="button"
                       className={button}
                       disabled={busy}
-                      onClick={() => setState({ ...ready, confirming: null })}
+                      onClick={() => keep(c)}
                     >
                       {t("commute.keep")}
                     </button>
@@ -168,10 +194,14 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
                     </button>
                     <button
                       type="button"
+                      ref={(el) => {
+                        if (el) deleteButtons.current.set(c.id, el);
+                        else deleteButtons.current.delete(c.id);
+                      }}
                       className={button}
                       disabled={busy}
                       aria-label={t("commute.deleteFor", { name })}
-                      onClick={() => setState({ ...ready, confirming: c.id })}
+                      onClick={() => update(() => ({ confirming: c.id }))}
                     >
                       {t("commute.delete")}
                     </button>
@@ -182,7 +212,7 @@ export function CommuteList({ apiUrl, onSignedOut }: { apiUrl: string; onSignedO
           })}
         </ul>
       )}
-      {ready.commutes.length >= MAX ? (
+      {state.commutes.length >= MAX ? (
         <p className="text-sm">{t("commute.atLimit", { max: MAX })}</p>
       ) : (
         <Link href="/alerts/new" className="inline-flex min-h-11 items-center underline">

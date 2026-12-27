@@ -2,13 +2,12 @@
  * How a commute reads to a rider: "Weekdays, 7:15–8:00 AM". Days are 0 (Monday) to 6
  * (Sunday), as the API stores them, sorted and each once. Times are "HH:MM" at the rider's
  * stop in Los Angeles, shown as written: they are wall-clock times, never converted.
+ * Words come from the message file (web spec section 9); the dash and comma are punctuation.
  */
 import { t } from "@/lib/messages";
 
-const SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-
 function day(d: number): string {
-  return SHORT[d] ?? String(d);
+  return t("commute.dayNames").split(",")[d] ?? String(d);
 }
 
 export function daysLabel(days: readonly number[]): string {
@@ -21,11 +20,11 @@ export function daysLabel(days: readonly number[]): string {
   return days.map(day).join(", ");
 }
 
-function clock(hhmm: string): { text: string; half: "AM" | "PM" } {
+function clock(hhmm: string): { text: string; half: string } {
   const [h = 0, m = 0] = hhmm.split(":").map(Number);
   return {
     text: `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")}`,
-    half: h < 12 ? "AM" : "PM",
+    half: t(h < 12 ? "time.am" : "time.pm"),
   };
 }
 

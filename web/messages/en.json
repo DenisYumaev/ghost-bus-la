@@ -134,5 +134,10 @@
   "commute.atLimit": "You have the maximum of {max} commutes. Delete one to add another.",
   "commute.days.weekdays": "Weekdays",
   "commute.days.weekends": "Weekends",
-  "commute.days.everyDay": "Every day"
+  "commute.days.everyDay": "Every day",
+  "commute.gone": "That commute was already removed.",
+  "commute.when": "{days}, {window}",
+  "commute.dayNames": "Mon,Tue,Wed,Thu,Fri,Sat,Sun",
+  "time.am": "AM",
+  "time.pm": "PM"
 }

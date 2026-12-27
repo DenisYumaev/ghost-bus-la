@@ -18,7 +18,7 @@ const sessionLost = useCallback(() => setState({ step: "signedOut", notice: "sig
 <details>
 <summary>Model answer</summary>
 
-`useCallback` returns the same function object on every render, as long as its dependency list (here empty) doesn't change. `CommuteList` fetches the commutes in an effect whose dependencies include `onSignedOut`. With an inline arrow function the parent would pass a new function on each render; the effect would see a changed dependency, fetch again, update state, cause another render, and loop. Keeping the identity stable means the list fetches once.
+`useCallback` returns the same function object on every render, as long as its dependency list (here empty) doesn't change. `CommuteList` fetches the commutes in an effect whose dependencies include `onSignedOut`. With an inline arrow function the parent would pass a new function each time it re-rendered (for example when the rider opens the account-delete confirmation), so the list would fetch again and reset itself, dropping a confirmation it had open. It wouldn't loop forever: the list's own state changes don't re-render the parent. Keeping the identity stable means the list fetches once.
 
 </details>
 
@@ -61,7 +61,20 @@ The rider would be stuck with a commute that no longer exists (deleted in anothe
 
 </details>
 
-## 5. How would you show the stop's name instead of its id?
+## 5. Two pauses are in flight; the first answer arrives. Why does the code write `setState(s => ...)` and not `setState({ ...ready, commutes: ... })`?
+
+**Your answer:**
+
+>
+
+<details>
+<summary>Model answer</summary>
+
+`ready` is the list as it was when that click happened. If the second answer is applied to the first click's copy, the first result is thrown away: commute A shows active again although the server paused it, or a deleted commute comes back. The function form receives the newest state at the moment the update is applied, so each answer changes only its own commute and keeps everything else. The busy flags are a list for the same reason: one answer must not clear another request's flag.
+
+</details>
+
+## 6. How would you show the stop's name instead of its id?
 
 **Your answer:**
 

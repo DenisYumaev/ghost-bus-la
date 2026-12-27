@@ -142,4 +142,83 @@ describe("CommuteList", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Add a commute" })).toBeNull();
   });
+
+  it("keeps both results when actions on two commutes overlap", async () => {
+    // Pause A, then pause B before A answers; A's answer arrives first. Neither may undo the
+    // other on screen.
+    let answerA: (v: unknown) => void = () => {};
+    let answerB: (v: unknown) => void = () => {};
+    call
+      .mockResolvedValueOnce(LIST(MORNING, EVENING))
+      .mockReturnValueOnce(new Promise((r) => (answerA = r)))
+      .mockReturnValueOnce(new Promise((r) => (answerB = r)));
+    render(<CommuteList apiUrl={API} onSignedOut={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pause alerts for To work" }));
+    fireEvent.click(screen.getByRole("button", { name: /Pause alerts for Line 720/ }));
+    answerA({ ok: true, data: { ...MORNING, active: false } });
+    answerB({ ok: true, data: { ...EVENING, active: false } });
+
+    await waitFor(() => expect(screen.getAllByText("Paused")).toHaveLength(2));
+  });
+
+  it("keeps a deletion when another commute's change answers later", async () => {
+    let answerB: (v: unknown) => void = () => {};
+    call
+      .mockResolvedValueOnce(LIST(MORNING, EVENING))
+      .mockReturnValueOnce(new Promise((r) => (answerB = r)))
+      .mockResolvedValueOnce({ ok: true, data: null });
+    render(<CommuteList apiUrl={API} onSignedOut={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Pause alerts for Line 720/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete To work" }));
+    fireEvent.click(within(item(/To work/)).getByRole("button", { name: "Yes, delete it" }));
+    await waitFor(() => expect(screen.queryByText("To work")).toBeNull());
+    answerB({ ok: true, data: { ...EVENING, active: false } });
+
+    await screen.findByText("Paused");
+    expect(screen.queryByText("To work")).toBeNull(); // not brought back
+  });
+
+  it("puts focus on the confirmation, and back on Delete after Keep it", async () => {
+    call.mockResolvedValue(LIST(MORNING));
+    render(<CommuteList apiUrl={API} onSignedOut={() => {}} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete To work" }));
+    const warning = screen.getByText("Delete this commute? Its alerts stop.");
+    await waitFor(() => expect(document.activeElement?.contains(warning)).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete To work" })),
+    );
+  });
+
+  it("says so and takes focus when a commute turns out to be gone", async () => {
+    call.mockResolvedValueOnce(LIST(MORNING)).mockResolvedValueOnce({ ok: false, status: 404 });
+    render(<CommuteList apiUrl={API} onSignedOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pause alerts for To work" }));
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("That commute was already removed.");
+    await waitFor(() => expect(document.activeElement).toBe(status));
+  });
+
+  it("keeps the confirmation open when deleting fails", async () => {
+    call.mockResolvedValueOnce(LIST(MORNING)).mockResolvedValueOnce({ ok: false, status: 503 });
+    render(<CommuteList apiUrl={API} onSignedOut={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete To work" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete it" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That didn't work. Try again in a few minutes.",
+    );
+    expect(screen.getByRole("button", { name: "Yes, delete it" })).toBeTruthy();
+  });
+
+  it("hands a session lost during a change back to the account page", async () => {
+    const onSignedOut = vi.fn();
+    call.mockResolvedValueOnce(LIST(MORNING)).mockResolvedValueOnce({ ok: false, status: 401 });
+    render(<CommuteList apiUrl={API} onSignedOut={onSignedOut} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pause alerts for To work" }));
+    await waitFor(() => expect(onSignedOut).toHaveBeenCalled());
+  });
 });
