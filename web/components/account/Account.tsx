@@ -23,7 +23,7 @@ type State =
 
 const button = "min-h-11 rounded border border-border px-4 font-medium disabled:opacity-60";
 
-export function Account({ apiUrl }: { apiUrl: string }) {
+export function Account({ apiUrl, saved = false }: { apiUrl: string; saved?: boolean }) {
   const [state, setState] = useState<State>({ step: "loading" });
 
   // Bumped by "Try again": the effect below asks the API again.
@@ -45,6 +45,11 @@ export function Account({ apiUrl }: { apiUrl: string }) {
       current = false;
     };
   }, [apiUrl, attempt]);
+
+  // "Commute saved" is for this visit only: a reload or a bookmark mustn't say it again.
+  useEffect(() => {
+    if (saved) window.history.replaceState(null, "", window.location.pathname);
+  }, [saved]);
 
   // Stable, because the commute list's effect depends on it: a new function every render
   // would fetch the list again on every render.
@@ -102,6 +107,12 @@ export function Account({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="space-y-4">
       <p>{t("account.signedInAs", { email: state.email })}</p>
+      {/* Arrived from the builder: say the commute was saved, where the rider's eyes land. */}
+      {saved && (
+        <Announce role="status">
+          <p>{t("account.commuteSaved")}</p>
+        </Announce>
+      )}
       <CommuteList apiUrl={apiUrl} onSignedOut={sessionLost} />
       {state.failed && <p role="alert">{t("account.failed")}</p>}
       {state.confirming ? (

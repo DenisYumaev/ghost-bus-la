@@ -10,11 +10,14 @@ import { t } from "@/lib/messages";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: t("account.title"), robots: { index: false } };
 
-export default function AccountPage() {
+type Props = { searchParams: Promise<{ saved?: string }> };
+
+export default async function AccountPage({ searchParams }: Props) {
+  const { saved } = await searchParams;
   return (
     <article className="space-y-4">
       <h1 className="text-2xl font-bold">{t("account.title")}</h1>
-      <Account apiUrl={apiBase()} />
+      <Account apiUrl={apiBase()} saved={saved === "1"} />
     </article>
   );
 }

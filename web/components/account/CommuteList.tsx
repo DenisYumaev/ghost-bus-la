@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
-import { daysLabel, windowLabel } from "@/lib/commutes";
+import { MAX_COMMUTES as MAX, daysLabel, windowLabel } from "@/lib/commutes";
 import { t } from "@/lib/messages";
 
 import { Announce } from "./Announce";
@@ -23,7 +23,6 @@ type Ready = { step: "ready"; commutes: Commute[]; busy: string[]; confirming: s
 type State = { step: "loading" } | { step: "unavailable" } | Ready;
 type Notice = "deleted" | "gone" | "failed" | null;
 
-const MAX = 10;
 const button = "min-h-11 rounded border border-border px-3 text-sm font-medium disabled:opacity-60";
 
 function nameOf(c: Commute): string {

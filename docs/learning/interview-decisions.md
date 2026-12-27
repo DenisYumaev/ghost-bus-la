@@ -526,6 +526,16 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** optimistic updates (show "paused" before the server agrees): a failed pause would mean alerts the rider thinks are off still arrive; the list changes only after the API answers.
 - **Record:** web spec section 3 ("Commute list as built"); `web/components/account/CommuteList.tsx`; quiz 065.
 
+### 15aq. The commute builder: choices that depend on earlier choices (M3)
+
+- **Decision:** `/alerts/new` asks for a line, then a direction, then a stop, each loaded from the API once the previous one is chosen, then days and a time window. The line list comes from the server, so the page shows the first choice without waiting on a browser request.
+- **Answers can arrive out of order:** a rider who picks line 720 and quickly switches to 2 starts two requests. If 720's answer came back last, the page would show 720's directions under a line of 2. Every choice takes a number, and an answer for an older number is dropped.
+- **The rules are checked twice, and that's fine:** the builder explains a bad window before sending ("at least 10 minutes", "for one that crosses midnight, save two commutes"); the API and the table enforce the same rules. The client check is for the rider, the server check is for correctness.
+- **Found in review:** every 422 was shown as "that stop isn't on this line", but the API sends two kinds: that one, and a validation error (a name with a tab or an emoji containing a zero-width joiner, which the API refuses as unprintable; a cleared time field, which the client had counted as midnight). Now each is matched by title, the client checks the time format and the name's characters the API's way, and errors are tied to the field they're about with focus moved there. A test with the guard against late answers removed fails, so that guard is proven too.
+- **Two refusals share a status:** "already saved" and "too many commutes" are both 409. The browser helper now passes the problem document's title along, so the page can say which. Rejected: new status codes for each, which would bend HTTP's meanings to fit the UI.
+- **What's honest to leave out:** the spec asks to show the scheduled trips in the window. That needs an API for trips at a stop, which doesn't exist; faking it from the line's stops would be wrong. It is recorded as not built.
+- **Record:** web spec section 5 ("Builder as built"); `web/components/commute/CommuteBuilder.tsx`; quiz 066.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

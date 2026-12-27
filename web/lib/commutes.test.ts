@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { daysLabel, windowLabel } from "./commutes";
+import { HHMM, daysLabel, unprintable, windowLabel } from "./commutes";
 
 describe("daysLabel", () => {
   it.each([
@@ -28,4 +28,23 @@ describe("windowLabel", () => {
   ])("%s to %s is %s", (start, end, label) => {
     expect(windowLabel(start, end)).toBe(label);
   });
+});
+
+describe("unprintable (the API's str.isprintable rule)", () => {
+  it.each(["To work", "Café ☕", "", "Line 2 → Union Station"])("accepts %j", (text) => {
+    expect(unprintable(text)).toBe(false);
+  });
+  it.each(["a\tb", "a\u0000b", "a\u200Bb", "👩\u200D💻", "a\u00A0b", "a\u2028b", "\uD800"])(
+    "refuses %j",
+    (text) => {
+      expect(unprintable(text)).toBe(true);
+    },
+  );
+});
+
+describe("HHMM", () => {
+  it.each(["00:00", "07:15", "23:59"])("accepts %s", (v) => expect(HHMM.test(v)).toBe(true));
+  it.each(["", "7:15", "24:00", "07:15:00", "07:60"])("refuses %j", (v) =>
+    expect(HHMM.test(v)).toBe(false),
+  );
 });
