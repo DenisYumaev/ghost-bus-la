@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { call, replace } = vi.hoisted(() => ({ call: vi.fn(), replace: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ call }));
@@ -125,5 +125,46 @@ describe("VerifyLink", () => {
     const { container } = render(<VerifyLink apiUrl={API} />);
     await screen.findByRole("alert");
     expect(container.innerHTML).not.toContain(TOKEN);
+  });
+
+  describe("with a commute waiting from the builder", () => {
+    const DRAFT = {
+      label: "", line: "720", direction_id: 0, stop_id: "5397", days_of_week: [0],
+      window_start_local: "07:15", window_end_local: "08:00",
+    }; // prettier-ignore
+
+    beforeEach(() => window.sessionStorage.setItem("ghostbus.commuteDraft", JSON.stringify(DRAFT)));
+    afterEach(() => window.sessionStorage.clear());
+
+    function answers(save: unknown) {
+      call.mockImplementation(async (_u: string, _m: string, path: string) =>
+        path === "/v1/commutes" ? save : { ok: true, data: null },
+      );
+    }
+
+    it("saves it once signed in, forgets it, and shows the account", async () => {
+      answers({ ok: true, data: { id: "c1" } });
+      open(`#token=${TOKEN}`);
+      render(<VerifyLink apiUrl={API} />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account?saved=1"));
+      expect(call).toHaveBeenCalledWith(API, "POST", "/v1/commutes", DRAFT);
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+    });
+
+    it("forgets it and shows the account when it was already saved", async () => {
+      answers({ ok: false, status: 409, title: "Already saved" });
+      open(`#token=${TOKEN}`);
+      render(<VerifyLink apiUrl={API} />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/account"));
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+    });
+
+    it("keeps it and returns to the builder when the save fails", async () => {
+      answers({ ok: false, status: 503 });
+      open(`#token=${TOKEN}`);
+      render(<VerifyLink apiUrl={API} />);
+      await waitFor(() => expect(replace).toHaveBeenCalledWith("/alerts/new"));
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).not.toBeNull();
+    });
   });
 });

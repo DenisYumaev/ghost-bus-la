@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { call, push } = vi.hoisted(() => ({ call: vi.fn(), push: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ call }));
@@ -315,5 +315,65 @@ describe("CommuteBuilder", () => {
     );
     await screen.findByLabelText("Toward Santa Monica");
     expect(call.mock.calls.filter((c) => c[2] === "/v1/lines/{line}")).toHaveLength(1);
+  });
+
+  describe("for a rider who isn't signed in yet", () => {
+    afterEach(() => window.sessionStorage.clear());
+
+    it("keeps the commute while the sign-in link is on its way", async () => {
+      api({
+        "GET /v1/me": { ok: false, status: 401 },
+        "POST /v1/auth/magic-link": { ok: true, data: null },
+      });
+      await fillIn();
+      fireEvent.change(screen.getByLabelText("Name (optional)"), { target: { value: "To work" } });
+      fireEvent.change(screen.getByLabelText("Email address"), {
+        target: { value: "r@example.org" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
+      await screen.findByText(/a sign-in link is on its way/);
+      // The sign-in form is outside the builder's form: asking for a link doesn't also save.
+      expect(call).not.toHaveBeenCalledWith(API, "POST", "/v1/commutes", expect.anything());
+      expect(JSON.parse(window.sessionStorage.getItem("ghostbus.commuteDraft") ?? "null")).toEqual({
+        label: "To work", line: "720", direction_id: 0, stop_id: "5397",
+        days_of_week: [0, 1, 2, 3, 4], window_start_local: "07:00", window_end_local: "08:00",
+      }); // prettier-ignore
+    });
+
+    it("sends no link while the commute itself has a problem", async () => {
+      api({
+        "GET /v1/me": { ok: false, status: 401 },
+        "POST /v1/auth/magic-link": { ok: true, data: null },
+      });
+      await fillIn();
+      fireEvent.change(screen.getByLabelText("To"), { target: { value: "07:05" } });
+      fireEvent.change(screen.getByLabelText("Email address"), {
+        target: { value: "r@example.org" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "The window must be at least 10 minutes.",
+      );
+      expect(call).not.toHaveBeenCalledWith(API, "POST", "/v1/auth/magic-link", expect.anything());
+      expect(window.sessionStorage.getItem("ghostbus.commuteDraft")).toBeNull();
+    });
+  });
+
+  it("fills itself in from a commute that couldn't be saved after sign-in", async () => {
+    window.sessionStorage.setItem("ghostbus.commuteDraft", JSON.stringify({
+      label: "To work", line: "720", direction_id: 0, stop_id: "5397",
+      days_of_week: [5, 6], window_start_local: "09:30", window_end_local: "10:00",
+    })); // prettier-ignore
+    api();
+    render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+    await waitFor(() =>
+      expect((screen.getByLabelText("Boarding stop") as HTMLSelectElement).value).toBe("5397"),
+    );
+    expect((screen.getByLabelText("Toward Santa Monica") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Sat") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Mon") as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("09:30");
+    expect((screen.getByLabelText("Name (optional)") as HTMLInputElement).value).toBe("To work");
+    window.sessionStorage.clear();
   });
 });

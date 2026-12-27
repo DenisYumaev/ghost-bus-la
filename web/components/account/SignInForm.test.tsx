@@ -84,4 +84,18 @@ describe("SignInForm", () => {
     finish({ ok: true, data: null });
     await waitFor(() => expect(screen.getByRole("status")).toBeTruthy());
   });
+
+  it("asks its page first, and sends nothing if the page says no", async () => {
+    const beforeSend = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    call.mockResolvedValue({ ok: true, data: null });
+    render(<SignInForm apiUrl={API} beforeSend={beforeSend} />);
+
+    submit("rider@example.org");
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
+
+    submit("rider@example.org");
+    await screen.findByRole("status");
+    expect(call).toHaveBeenCalledTimes(1);
+  });
 });

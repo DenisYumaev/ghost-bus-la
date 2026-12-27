@@ -13,7 +13,14 @@ import { Announce } from "./Announce";
 
 type State = { step: "form"; error?: MessageKey } | { step: "sending" } | { step: "sent" };
 
-export function SignInForm({ apiUrl }: { apiUrl: string }) {
+export function SignInForm({
+  apiUrl,
+  beforeSend,
+}: {
+  apiUrl: string;
+  /** Called before a link is requested; false sends nothing (the page shows why). */
+  beforeSend?: () => boolean;
+}) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<State>({ step: "form" });
   const errorId = useId();
@@ -32,6 +39,7 @@ export function SignInForm({ apiUrl }: { apiUrl: string }) {
       fieldError("signin.error.empty");
       return;
     }
+    if (beforeSend && !beforeSend()) return;
     setState({ step: "sending" });
     const outcome = await call(apiUrl, "POST", "/v1/auth/magic-link", { email: address });
     if (outcome.ok) setState({ step: "sent" });

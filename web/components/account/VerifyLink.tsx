@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
+import { clearDraft, loadDraft } from "@/lib/commuteDraft";
 import { t } from "@/lib/messages";
 
 import { Announce } from "./Announce";
@@ -37,6 +38,23 @@ async function verify(apiUrl: string, token: string | null): Promise<Verdict> {
   return "unavailable";
 }
 
+/** Where to go once signed in: a commute left by the builder is saved first (web spec
+ * section 5). If the save fails, the draft stays and the builder fills itself in from it. */
+async function destination(apiUrl: string): Promise<string> {
+  const draft = loadDraft();
+  if (draft === null) return "/account";
+  const saved = await call(apiUrl, "POST", "/v1/commutes", draft);
+  if (saved.ok) {
+    clearDraft();
+    return "/account?saved=1";
+  }
+  if (saved.status === 409 && saved.title === "Already saved") {
+    clearDraft();
+    return "/account";
+  }
+  return "/alerts/new";
+}
+
 export function VerifyLink({ apiUrl }: { apiUrl: string }) {
   const router = useRouter();
   const [state, setState] = useState<State>("working");
@@ -46,8 +64,12 @@ export function VerifyLink({ apiUrl }: { apiUrl: string }) {
   // fail and show an error over a sign-in that succeeded.
   const started = useRef(false);
 
+  async function afterSignIn() {
+    router.replace(await destination(apiUrl));
+  }
+
   function finish(verdict: Verdict) {
-    if (verdict === "signedIn") router.replace("/account");
+    if (verdict === "signedIn") void afterSignIn();
     else setState(verdict);
   }
 

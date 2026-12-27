@@ -6,8 +6,10 @@
  * rules are the API's (API spec section 4.3), checked here first so a mistake is explained in
  * the rider's words before anything is sent; the API and the table check them again.
  *
- * A signed-out rider sees the sign-in form in place of the save button. Carrying the unfinished
- * commute through sign-in (sessionStorage, spec section 5) is the next step, not built here.
+ * A signed-out rider sees the sign-in form in place of the save button, outside the builder's
+ * own form (forms can't nest: the inner one's submit would also submit the outer). Requesting
+ * the link first saves the commute as a draft (lib/commuteDraft.ts); the verify page saves it
+ * once signed in. A draft found on arrival (the save after sign-in failed) fills the form in.
  */
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
@@ -16,6 +18,7 @@ import { Announce } from "@/components/account/Announce";
 import { SignInForm } from "@/components/account/SignInForm";
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
+import { type Draft, loadDraft, saveDraft } from "@/lib/commuteDraft";
 import { HHMM, MAX_COMMUTES, unprintable } from "@/lib/commutes";
 import { type MessageKey, t } from "@/lib/messages";
 
@@ -101,11 +104,14 @@ export function CommuteBuilder({
     );
   }, [apiUrl]);
 
-  // A line chosen on its line page: load its directions as if the rider had picked it.
+  // A line chosen on its line page: load its directions as if the rider had picked it. With no
+  // line given, a draft left by a save that failed after sign-in fills the form in.
   useEffect(() => {
-    if (started.current || !initialLine) return;
+    if (started.current) return;
     started.current = true;
-    void chooseLine(initialLine);
+    const draft = initialLine ? null : loadDraft();
+    if (draft) void restore(draft);
+    else if (initialLine) void chooseLine(initialLine);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, [initialLine]);
 
@@ -125,26 +131,41 @@ export function CommuteBuilder({
     setDirection(null);
     setStops({ status: "idle" });
     setStop("");
-    if (!slug) return setDirections({ status: "idle" });
+    if (!slug) {
+      setDirections({ status: "idle" });
+      return false;
+    }
     setDirections({ status: "loading" });
     const o = await call<Schemas["LineDetail"]>(apiUrl, "GET", "/v1/lines/{line}", undefined, {
       line: slug,
     });
-    if (ask !== latest.current) return;
+    if (ask !== latest.current) return false;
     setDirections(o.ok ? { status: "ready", items: o.data.directions } : { status: "error" });
+    return o.ok;
   }
 
-  async function chooseDirection(id: number) {
+  async function chooseDirection(id: number, forLine = line) {
     const ask = ++latest.current;
     setError(null);
     setDirection(id);
     setStop("");
     setStops({ status: "loading" });
     const o = await call<Schemas["StopList"]>(
-      apiUrl, "GET", "/v1/lines/{line}/stops", undefined, { line }, { direction_id: id },
+      apiUrl, "GET", "/v1/lines/{line}/stops", undefined, { line: forLine }, { direction_id: id },
     ); // prettier-ignore
-    if (ask !== latest.current) return;
+    if (ask !== latest.current) return false;
     setStops(o.ok ? { status: "ready", items: o.data.stops } : { status: "error" });
+    return o.ok;
+  }
+
+  /** Fill the form from a draft, loading its line's directions and stops on the way. */
+  async function restore(d: Draft) {
+    if (!(await chooseLine(d.line)) || !(await chooseDirection(d.direction_id, d.line))) return;
+    setStop(d.stop_id);
+    setDays(new Set(d.days_of_week));
+    setFrom(d.window_start_local);
+    setTo(d.window_end_local);
+    setLabel(d.label);
   }
 
   function toggle(day: number) {
@@ -154,19 +175,38 @@ export function CommuteBuilder({
     setDays(next);
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (direction === null || !stop)
-      return fail({ message: "builder.error.stopMissing", field: "stop" });
+  /** The commute as the API takes it, or null after showing what's wrong with it. */
+  function commute(): Draft | null {
+    if (direction === null || !stop) {
+      fail({ message: "builder.error.stopMissing", field: "stop" });
+      return null;
+    }
     const wrong = check(days, from, to, label.trim());
-    if (wrong) return fail(wrong);
+    if (wrong) {
+      fail(wrong);
+      return null;
+    }
     setError(null);
-    setSaving(true);
-    const o = await call(apiUrl, "POST", "/v1/commutes", {
+    return {
       label: label.trim(), line, direction_id: direction, stop_id: stop,
       days_of_week: [...days].sort((a, b) => a - b),
       window_start_local: clock(from), window_end_local: clock(to),
-    }); // prettier-ignore
+    }; // prettier-ignore
+  }
+
+  /** Before a signed-out rider's link is sent: keep the commute for after sign-in. */
+  function keepDraft(): boolean {
+    const body = commute();
+    if (body) saveDraft(body);
+    return body !== null;
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const body = commute();
+    if (!body) return;
+    setSaving(true);
+    const o = await call(apiUrl, "POST", "/v1/commutes", body);
     setSaving(false);
     if (o.ok) return router.push("/account?saved=1");
     if (o.status === 401) return setMe("out");
@@ -196,161 +236,165 @@ export function CommuteBuilder({
   );
 
   return (
-    <form onSubmit={save} noValidate className="space-y-5">
-      <div className="space-y-1">
-        <label htmlFor="builder-line" className="block font-medium">
-          {t("builder.line")}
-        </label>
-        <select
-          id="builder-line"
-          className={field}
-          value={line}
-          onChange={(e) => void chooseLine(e.target.value)}
-        >
-          <option value="">{t("builder.chooseLine")}</option>
-          {lines.map((l) => (
-            <option key={l.line_slug} value={l.line_slug}>
-              {l.display_name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {directions.status === "loading" && <p role="status">{t("loading")}</p>}
-      {directions.status === "error" && loadFailed(() => void chooseLine(line))}
-      {directions.status === "ready" && (
-        <fieldset className="space-y-1">
-          <legend className="font-medium">{t("builder.direction")}</legend>
-          {directions.items.map((d) => (
-            <label key={d.direction_id} className="flex min-h-11 items-center gap-2">
-              <input
-                type="radio"
-                name="direction"
-                checked={direction === d.direction_id}
-                onChange={() => void chooseDirection(d.direction_id)}
-              />
-              {t("builder.toward", { headsign: d.headsign })}
-            </label>
-          ))}
-        </fieldset>
-      )}
-
-      {stops.status === "loading" && <p role="status">{t("loading")}</p>}
-      {stops.status === "error" &&
-        direction !== null &&
-        loadFailed(() => void chooseDirection(direction))}
-      {stops.status === "ready" && (
+    <>
+      <form onSubmit={save} noValidate className="space-y-5">
         <div className="space-y-1">
-          <label htmlFor="builder-stop" className="block font-medium">
-            {t("builder.stop")}
+          <label htmlFor="builder-line" className="block font-medium">
+            {t("builder.line")}
           </label>
           <select
-            id="builder-stop"
+            id="builder-line"
             className={field}
-            value={stop}
-            {...about("stop")}
-            onChange={(e) => {
-              setError(null);
-              setStop(e.target.value);
-            }}
+            value={line}
+            onChange={(e) => void chooseLine(e.target.value)}
           >
-            <option value="">{t("builder.chooseStop")}</option>
-            {stops.items.map((s) => (
-              <option key={s.stop_id} value={s.stop_id}>
-                {s.stop_name ?? t("builder.stopById", { id: s.stop_id })}
+            <option value="">{t("builder.chooseLine")}</option>
+            {lines.map((l) => (
+              <option key={l.line_slug} value={l.line_slug}>
+                {l.display_name}
               </option>
             ))}
           </select>
         </div>
-      )}
 
-      {stop && (
-        <>
-          <fieldset
-            className="space-y-1"
-            aria-describedby={error?.field === "days" ? errorId : undefined}
-          >
-            <legend className="font-medium">{t("builder.days")}</legend>
-            <div className="flex flex-wrap gap-3">
-              {dayNames.map((name, day) => (
-                <label key={name} className="flex min-h-11 items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={days.has(day)}
-                    // The first day carries the focus for an error about the days.
-                    ref={day === 0 ? (el) => void controls.current.set("days", el) : undefined}
-                    onChange={() => toggle(day)}
-                  />
-                  {name}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+        {directions.status === "loading" && <p role="status">{t("loading")}</p>}
+        {directions.status === "error" && loadFailed(() => void chooseLine(line))}
+        {directions.status === "ready" && (
           <fieldset className="space-y-1">
-            <legend className="font-medium">{t("builder.window")}</legend>
-            <p className="text-sm text-muted">{t("builder.windowHelp")}</p>
-            <div className="flex flex-wrap gap-3">
-              <label className="space-y-1">
-                <span className="block">{t("builder.from")}</span>
+            <legend className="font-medium">{t("builder.direction")}</legend>
+            {directions.items.map((d) => (
+              <label key={d.direction_id} className="flex min-h-11 items-center gap-2">
                 <input
-                  type="time"
-                  step={60}
-                  className={field}
-                  value={from}
-                  {...about("from")}
-                  onChange={(e) => setFrom(e.target.value)}
+                  type="radio"
+                  name="direction"
+                  checked={direction === d.direction_id}
+                  onChange={() => void chooseDirection(d.direction_id)}
                 />
+                {t("builder.toward", { headsign: d.headsign })}
               </label>
-              <label className="space-y-1">
-                <span className="block">{t("builder.to")}</span>
-                <input
-                  type="time"
-                  step={60}
-                  className={field}
-                  value={to}
-                  {...about("to")}
-                  onChange={(e) => setTo(e.target.value)}
-                />
-              </label>
-            </div>
-          </fieldset>
-          <div className="space-y-1">
-            <label htmlFor="builder-label" className="block font-medium">
-              {t("builder.label")}
-            </label>
-            <input
-              id="builder-label"
-              maxLength={60}
-              className={field}
-              value={label}
-              {...about("label")}
-              onChange={(e) => setLabel(e.target.value)}
-            />
-          </div>
-          {error &&
-            (error.field ? (
-              <p key={error.shown} id={errorId} role="alert" className="font-medium">
-                {t(error.message, { max: MAX_COMMUTES })}
-              </p>
-            ) : (
-              // Not about one control: the message itself takes focus.
-              <Announce key={error.shown} role="alert" className="font-medium">
-                <p id={errorId}>{t(error.message, { max: MAX_COMMUTES })}</p>
-              </Announce>
             ))}
-          {me === "out" ? (
-            // Replaces the save button the rider may have just pressed: it takes the focus.
-            <Announce className="space-y-3 rounded border border-border p-3">
-              <p>{t("builder.signIn")}</p>
-              <SignInForm apiUrl={apiUrl} />
-            </Announce>
-          ) : (
-            <button type="submit" disabled={saving || me === "checking"} className={button}>
-              {saving ? t("builder.saving") : t("builder.save")}
-            </button>
-          )}
-        </>
+          </fieldset>
+        )}
+
+        {stops.status === "loading" && <p role="status">{t("loading")}</p>}
+        {stops.status === "error" &&
+          direction !== null &&
+          loadFailed(() => void chooseDirection(direction))}
+        {stops.status === "ready" && (
+          <div className="space-y-1">
+            <label htmlFor="builder-stop" className="block font-medium">
+              {t("builder.stop")}
+            </label>
+            <select
+              id="builder-stop"
+              className={field}
+              value={stop}
+              {...about("stop")}
+              onChange={(e) => {
+                setError(null);
+                setStop(e.target.value);
+              }}
+            >
+              <option value="">{t("builder.chooseStop")}</option>
+              {stops.items.map((s) => (
+                <option key={s.stop_id} value={s.stop_id}>
+                  {s.stop_name ?? t("builder.stopById", { id: s.stop_id })}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {stop && (
+          <>
+            <fieldset
+              className="space-y-1"
+              aria-describedby={error?.field === "days" ? errorId : undefined}
+            >
+              <legend className="font-medium">{t("builder.days")}</legend>
+              <div className="flex flex-wrap gap-3">
+                {dayNames.map((name, day) => (
+                  <label key={name} className="flex min-h-11 items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={days.has(day)}
+                      // The first day carries the focus for an error about the days.
+                      ref={day === 0 ? (el) => void controls.current.set("days", el) : undefined}
+                      onChange={() => toggle(day)}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset className="space-y-1">
+              <legend className="font-medium">{t("builder.window")}</legend>
+              <p className="text-sm text-muted">{t("builder.windowHelp")}</p>
+              <div className="flex flex-wrap gap-3">
+                <label className="space-y-1">
+                  <span className="block">{t("builder.from")}</span>
+                  <input
+                    type="time"
+                    step={60}
+                    className={field}
+                    value={from}
+                    {...about("from")}
+                    onChange={(e) => setFrom(e.target.value)}
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block">{t("builder.to")}</span>
+                  <input
+                    type="time"
+                    step={60}
+                    className={field}
+                    value={to}
+                    {...about("to")}
+                    onChange={(e) => setTo(e.target.value)}
+                  />
+                </label>
+              </div>
+            </fieldset>
+            <div className="space-y-1">
+              <label htmlFor="builder-label" className="block font-medium">
+                {t("builder.label")}
+              </label>
+              <input
+                id="builder-label"
+                maxLength={60}
+                className={field}
+                value={label}
+                {...about("label")}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </div>
+            {error &&
+              (error.field ? (
+                <p key={error.shown} id={errorId} role="alert" className="font-medium">
+                  {t(error.message, { max: MAX_COMMUTES })}
+                </p>
+              ) : (
+                // Not about one control: the message itself takes focus.
+                <Announce key={error.shown} role="alert" className="font-medium">
+                  <p id={errorId}>{t(error.message, { max: MAX_COMMUTES })}</p>
+                </Announce>
+              ))}
+            {me !== "out" && (
+              <button type="submit" disabled={saving || me === "checking"} className={button}>
+                {saving ? t("builder.saving") : t("builder.save")}
+              </button>
+            )}
+          </>
+        )}
+      </form>
+      {stop && me === "out" && (
+        // Outside the builder's form: forms can't nest. When a save found the session gone, this
+        // replaces the button the rider just pressed, so it takes the focus.
+        <Announce className="space-y-3 rounded border border-border p-3">
+          <p>{t("builder.signIn")}</p>
+          <SignInForm apiUrl={apiUrl} beforeSend={keepDraft} />
+        </Announce>
       )}
-    </form>
+    </>
   );
 }
