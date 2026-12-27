@@ -546,6 +546,15 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **A bug found while building it:** the first builder rendered the sign-in form inside its own `<form>`. HTML forms can't nest; the inner form's submit bubbled to the outer one, so asking for a link also tried to save the commute. The sign-in block now sits outside, and a test asserts asking for a link sends no save.
 - **Record:** web spec section 5; `web/lib/commuteDraft.ts`; `web/components/account/VerifyLink.tsx`; quiz 067.
 
+### 15as. Which stop times the serving database gets (M3)
+
+- **Decision:** `serving.trip_stop_time` holds every stop of every trip, but only for the schedule versions commute matching can still need: the one in force on the newest service date built, and any version that starts later. About 2.1M rows per version.
+- **Why not every version:** the detector matches a cancellation announced now, so only today's version (and tomorrow's, at a service change) can apply. Every past version would add another 2.1M rows to a database limited to 768 MB of memory, for lookups that never happen.
+- **Why keep a later version:** the day before a service change, Metro publishes the new ZIP; a trip canceled just after midnight belongs to the new version. Keeping "in force now or later" covers that without knowing the clock.
+- **Alternative rejected:** have the detector read stop times from the ZIP itself. That would put GTFS parsing on the hot path and give two places that know the schedule. The warehouse already builds and tests it.
+- **Seconds, not times:** `departure_s` stays GTFS seconds from noon minus 12 h, because times pass 24:00 (hard rule 5); the detector applies the service-date rule once, in Python, where it is property-tested.
+- **Record:** `pipeline/dbt/models/gold/dim_trip_stop_time.sql` (two unit tests and a grain test); `services/publish/src/ghostbus_publish/tables.py`; quiz 068.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
