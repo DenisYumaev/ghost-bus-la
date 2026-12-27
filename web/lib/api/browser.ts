@@ -6,9 +6,10 @@
  * `apiUrl` is passed down from a server component (`apiBase()`), so the browser bundle needs no
  * build-time variable of its own.
  */
+import { buildPath } from "./client";
 import type { paths } from "./schema";
 
-type Method = "GET" | "POST" | "DELETE";
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
 /** `status` is the HTTP status, or 0 when there was no usable answer (offline, not JSON). */
 export type Outcome<T> = { ok: true; data: T } | { ok: false; status: number };
@@ -18,9 +19,12 @@ export async function call<T = null>(
   method: Method,
   path: keyof paths,
   body?: unknown,
+  params?: Record<string, string>,
 ): Promise<Outcome<T>> {
   try {
-    const response = await fetch(apiUrl + path, {
+    // buildPath throws for a missing or dot-only parameter: reported like any failure, and
+    // nothing is sent.
+    const response = await fetch(apiUrl + buildPath(path, params), {
       method,
       credentials: "include",
       // Always JSON: the API refuses a state-changing request with any other content type,

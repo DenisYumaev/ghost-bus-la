@@ -64,4 +64,19 @@ describe("call", () => {
     answerWith(new Response("<html>", { status: 200 }));
     expect(await call(API, "GET", "/v1/me")).toEqual({ ok: false, status: 0 });
   });
+
+  it("fills path parameters, encoded", async () => {
+    const fetchMock = answerWith(new Response(null, { status: 204 }));
+    await call(API, "DELETE", "/v1/commutes/{commute_id}", undefined, { commute_id: "a/b c" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${API}/v1/commutes/a%2Fb%20c`);
+  });
+
+  it("never sends a path with a parameter left unfilled", async () => {
+    const fetchMock = answerWith(new Response(null, { status: 204 }));
+    expect(await call(API, "DELETE", "/v1/commutes/{commute_id}")).toEqual({
+      ok: false,
+      status: 0,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
