@@ -45,7 +45,7 @@ The line list is the same for everyone and known before the rider does anything,
 <details>
 <summary>Model answer</summary>
 
-Nothing wrong would be saved, because the API and the table enforce the rules. But the rider would wait for a round trip to learn a typo, and the 422's message is written for developers ("the window can be at most 4 hours" may be fine, but "string does not match pattern" is not). The client checks exist for the rider's experience; the server checks exist for correctness. Both are needed, and they must agree, which is why both are written from the same rules in the API spec.
+Nothing wrong would be saved, because the API and the table enforce the rules. But the rider would wait for a round trip to learn a typo, and a validation 422 can't say which field in the rider's words: the builder only knows the problem's title ("Invalid parameters"), so all it can say is "something in the form wasn't accepted". The client checks name the field and put the focus on it. The client checks exist for the rider's experience; the server checks exist for correctness. Both are needed, and they must agree, which is why both are written from the same rules in the API spec.
 
 </details>
 

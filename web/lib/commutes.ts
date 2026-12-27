@@ -6,6 +6,19 @@
  */
 import { t } from "@/lib/messages";
 
+/** A rider can save this many commutes (API spec section 4.3). */
+export const MAX_COMMUTES = 10;
+
+/** "HH:MM" from 00:00 to 23:59, the form the API accepts. */
+export const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Characters the API refuses in a name, as Python's str.isprintable does: control and format
+ * characters (including the zero-width joiner inside some emoji), unpaired surrogates, private
+ * use, unassigned, and every separator except the plain space. */
+export function unprintable(text: string): boolean {
+  return /[\p{C}\p{Zl}\p{Zp}]/u.test(text) || /\p{Zs}/u.test(text.replaceAll(" ", ""));
+}
+
 function day(d: number): string {
   return t("commute.dayNames").split(",")[d] ?? String(d);
 }

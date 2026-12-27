@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { call, push } = vi.hoisted(() => ({ call: vi.fn(), push: vi.fn() }));
@@ -113,6 +114,7 @@ describe("CommuteBuilder", () => {
       { from: "23:30", to: "00:30" },
       "The window must end after it starts. For one that crosses midnight, save two commutes.",
     ],
+    [{ from: "", to: "03:00" }, "Enter a time as hours and minutes."],
   ])("checks %j before sending anything", async (bad, message) => {
     api();
     await fillIn();
@@ -140,6 +142,11 @@ describe("CommuteBuilder", () => {
     [
       { ok: false, status: 422, title: "Not a stop on this line" },
       "That stop isn't on this line in today's schedule. Choose another.",
+    ],
+    // A validation 422 is about the form, not the stop.
+    [
+      { ok: false, status: 422, title: "Invalid parameters" },
+      "Something in the form wasn't accepted. Check the times and the name, then try again.",
     ],
     [{ ok: false, status: 503 }, "We couldn't save it just now. Try again in a few minutes."],
   ])("explains a refused save (%j)", async (answer, message) => {
@@ -177,6 +184,136 @@ describe("CommuteBuilder", () => {
     render(<CommuteBuilder apiUrl={API} lines={LINES} initialLine="720" />);
     await screen.findByLabelText("Toward Santa Monica");
     expect((screen.getByLabelText("Line") as HTMLSelectElement).value).toBe("720");
+    expect(call.mock.calls.filter((c) => c[2] === "/v1/lines/{line}")).toHaveLength(1);
+  });
+
+  it.each([
+    ["08:00", "08:10"],
+    ["07:00", "11:00"],
+  ])("accepts the exact limits %s to %s, as the API does", async (start, end) => {
+    api();
+    await fillIn();
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: start } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: end } });
+    save();
+    await waitFor(() => expect(push).toHaveBeenCalled());
+  });
+
+  it("sends HH:MM even when the browser adds seconds", async () => {
+    api();
+    await fillIn();
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "07:15:00" } });
+    save();
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    expect(call.mock.calls.at(-1)?.[3]).toMatchObject({ window_start_local: "07:15" });
+  });
+
+  it("refuses a name the API would refuse, and points at the field", async () => {
+    api();
+    await fillIn();
+    const name = screen.getByLabelText("Name (optional)");
+    fireEvent.change(name, { target: { value: "To\twork" } });
+    save();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "The name can't contain tabs, line breaks or invisible characters.",
+    );
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(name.getAttribute("aria-describedby")).toBe(alert.id);
+    await waitFor(() => expect(document.activeElement).toBe(name));
+  });
+
+  it("puts focus on the time that is wrong", async () => {
+    api();
+    await fillIn();
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "07:05" } });
+    save();
+    await screen.findByRole("alert");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("To")));
+  });
+
+  it("puts focus on a refusal that isn't about one field", async () => {
+    api({ "POST /v1/commutes": { ok: false, status: 503 } });
+    await fillIn();
+    save();
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+
+  it("forgets an old error once the rider changes the stop", async () => {
+    api({ "POST /v1/commutes": { ok: false, status: 409, title: "Already saved" } });
+    await fillIn();
+    save();
+    await screen.findByRole("alert");
+    fireEvent.change(screen.getByLabelText("Boarding stop"), { target: { value: "5398" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  const LINE_2 = {
+    ok: true,
+    data: {
+      ...DETAIL.data,
+      line: "2",
+      line_slug: "2",
+      directions: [{ direction_id: 1, headsign: "Downtown" }],
+    },
+  };
+
+  it("drops a slow answer for a line the rider already left", async () => {
+    let answer720: (v: unknown) => void = () => {};
+    call.mockImplementation(
+      async (_u: string, _m: string, path: string, _b: unknown, params?: { line?: string }) => {
+        if (path === "/v1/me") return SIGNED_IN;
+        if (path === "/v1/lines/{line}") {
+          return params?.line === "720" ? new Promise((r) => (answer720 = r)) : LINE_2;
+        }
+        return STOPS;
+      },
+    );
+    render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+    fireEvent.change(await screen.findByLabelText("Line"), { target: { value: "720" } });
+    fireEvent.change(screen.getByLabelText("Line"), { target: { value: "2" } });
+    await screen.findByLabelText("Toward Downtown");
+    answer720(DETAIL);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByLabelText("Toward Santa Monica")).toBeNull();
+    expect(screen.getByLabelText("Toward Downtown")).toBeTruthy();
+  });
+
+  it("starts a new line with no direction chosen, and asks for that line's stops", async () => {
+    api();
+    await fillIn();
+    call.mockImplementation(async (_u: string, _m: string, path: string) =>
+      path === "/v1/lines/{line}" ? LINE_2 : path === "/v1/me" ? SIGNED_IN : STOPS,
+    );
+    fireEvent.change(screen.getByLabelText("Line"), { target: { value: "2" } });
+    const downtown = (await screen.findByLabelText("Toward Downtown")) as HTMLInputElement;
+    expect(downtown.checked).toBe(false);
+    fireEvent.click(downtown);
+    await screen.findByLabelText("Boarding stop");
+    expect(call).toHaveBeenLastCalledWith(
+      API, "GET", "/v1/lines/{line}/stops", undefined, { line: "2" }, { direction_id: 1 },
+    ); // prettier-ignore
+  });
+
+  it("offers to try again when a line's directions can't load", async () => {
+    api({ "GET /v1/lines/{line}": { ok: false, status: 503 } });
+    render(<CommuteBuilder apiUrl={API} lines={LINES} />);
+    fireEvent.change(await screen.findByLabelText("Line"), { target: { value: "720" } });
+    await screen.findByRole("alert");
+    api();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByLabelText("Toward Santa Monica");
+  });
+
+  it("loads the line it was sent from once, even in StrictMode", async () => {
+    api();
+    render(
+      <StrictMode>
+        <CommuteBuilder apiUrl={API} lines={LINES} initialLine="720" />
+      </StrictMode>,
+    );
+    await screen.findByLabelText("Toward Santa Monica");
     expect(call.mock.calls.filter((c) => c[2] === "/v1/lines/{line}")).toHaveLength(1);
   });
 });

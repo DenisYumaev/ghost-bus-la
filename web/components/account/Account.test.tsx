@@ -184,9 +184,11 @@ describe("Account", () => {
 
   it("confirms a commute saved by the builder", async () => {
     call.mockResolvedValue(SIGNED_IN);
+    window.history.replaceState(null, "", "/account?saved=1");
     render(<Account apiUrl={API} saved />);
     const status = await screen.findByText(/Commute saved/);
     expect(status.closest("[role=status]")).toBeTruthy();
+    expect(window.location.search).toBe(""); // not shown again on reload
   });
 
   it("says nothing about saving on a plain visit", async () => {

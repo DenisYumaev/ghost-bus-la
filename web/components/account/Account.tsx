@@ -46,6 +46,11 @@ export function Account({ apiUrl, saved = false }: { apiUrl: string; saved?: boo
     };
   }, [apiUrl, attempt]);
 
+  // "Commute saved" is for this visit only: a reload or a bookmark mustn't say it again.
+  useEffect(() => {
+    if (saved) window.history.replaceState(null, "", window.location.pathname);
+  }, [saved]);
+
   // Stable, because the commute list's effect depends on it: a new function every render
   // would fetch the list again on every render.
   const sessionLost = useCallback(() => setState({ step: "signedOut", notice: "signedOut" }), []);

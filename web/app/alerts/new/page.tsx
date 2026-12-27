@@ -21,6 +21,8 @@ export default async function NewCommutePage({ searchParams }: Props) {
       <p>{t("builder.intro")}</p>
       {list === null ? (
         <p role="alert">{t("builder.linesUnavailable")}</p>
+      ) : list.lines.length === 0 ? (
+        <p>{t("builder.noLines")}</p>
       ) : (
         <CommuteBuilder
           apiUrl={apiBase()}
