@@ -29,6 +29,20 @@ async def run_for(runner: StreamRunner, seconds: float) -> None:
     await asyncio.wait_for(task, timeout=5)
 
 
+async def run_until(
+    runner: StreamRunner, done: Callable[[], bool], timeout_s: float = 10.0
+) -> None:
+    """Run until `done()` holds or the timeout passes. For tests whose outcome needs several
+    intervals: a fixed sleep that fits a laptop can be too short on a loaded CI runner."""
+    stop = asyncio.Event()
+    task = asyncio.create_task(runner.run(stop))
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while not done() and not task.done() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.1)
+    stop.set()
+    await asyncio.wait_for(task, timeout=5)
+
+
 def make_runner(
     tmp_path: Path, url: str, backoff: Callable[[int], float] = lambda attempt: 0.05
 ) -> StreamRunner:
@@ -132,20 +146,31 @@ async def test_a_connection_that_goes_silent_is_replaced(tmp_path: Path) -> None
             FeedConfig(feed.name, url, feed.interval_s), Spool(tmp_path),
             FetchLog(tmp_path, "0.1.0"), backoff=lambda attempt: 0.05, silence_s=0.4,
         )  # fmt: skip
-        await run_for(runner, 3.0)
+        # Until a snapshot is written a full interval after the silent connection was dropped
+        # (so it came from the new connection), or 10 s. A fixed 3 s run flaked on CI.
+        await run_until(runner, lambda: bool(written_after_first_disconnect(tmp_path)))
 
     assert server.connections >= 2
     assert server.max_concurrent == 1  # replaced, never doubled (one connection per stream)
-    log = read_log(tmp_path)
-    [silent] = [e for e in log if e["event"] == "disconnect"][:1]
+    [silent] = [e for e in read_log(tmp_path) if e["event"] == "disconnect"][:1]
     assert "no frames for 0.4 s" in silent["reason"]
     # History resumes on the new connection: snapshots are written again after the reconnect.
-    after = [
+    assert written_after_first_disconnect(tmp_path)
+
+
+def written_after_first_disconnect(tmp_path: Path) -> list[dict[str, Any]]:
+    # Safe to read while ingest runs: FetchLog writes each line synchronously on the same event
+    # loop as this poll, so a half-written line is never visible.
+    log = read_log(tmp_path)
+    disconnects = [e for e in log if e["event"] == "disconnect"]
+    if not disconnects:
+        return []
+    dropped_at = iso(disconnects[0]["at"])
+    return [
         e for e in log
-        if e["event"] == "fetch" and iso(e["fetched_at"]) > iso(silent["at"]) + 1
+        if e["event"] == "fetch" and iso(e["fetched_at"]) > dropped_at + 1
         and e["outcome"] == "written"
     ]  # fmt: skip
-    assert after
 
 
 @async_test

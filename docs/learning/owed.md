@@ -86,6 +86,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#88](https://github.com/DenisYumaev/ghost-bus-la/pull/88) | M3 web: keep an unfinished commute through sign-in | [ ] [067](quizzes/067-commute-draft.md) | [ ] | n/a | n/a |
 | [#89](https://github.com/DenisYumaev/ghost-bus-la/pull/89) | M3 pipeline: trip stop times for commute matching | [ ] [068](quizzes/068-trip-stop-time.md) | [ ] | n/a | n/a |
 | [#90](https://github.com/DenisYumaev/ghost-bus-la/pull/90) | M3: migration 0005, events, outbox, detector role | [ ] [069](quizzes/069-event-and-outbox-tables.md) | [ ] | n/a | n/a |
+| [#91](https://github.com/DenisYumaev/ghost-bus-la/pull/91) | Ingest test: wait for the reconnect, not a fixed 3 s | [ ] [070](quizzes/070-flaky-timing-test.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
