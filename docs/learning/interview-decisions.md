@@ -556,6 +556,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Seconds, not times:** `departure_s` stays GTFS seconds from noon minus 12 h, because times pass 24:00 (hard rule 5); the detector applies the service-date rule once, in Python, where it is property-tested.
 - **Record:** `pipeline/dbt/models/gold/dim_trip_stop_time.sql` (two unit tests and a grain test); `services/publish/src/ghostbus_publish/tables.py`; quiz 068.
 
+### 15at. The event and outbox tables, and a detector that can do only its job (M3)
+
+- **Decision:** migration 0005 adds `app.cancellation_event` (one run of one canceled trip), `app.alert_outbox` (one alert per commute per event) and a `detector` database role.
+- **The database guards the invariants, not only the code:** `dedupe_key` must be exactly `commute:event:type`, so a bug that built it differently fails the insert instead of letting a second alert in. Status and its fields must agree (a suppressed row has a reason, a sent row a time, a sending row a claim time). Each of these turns a class of bug into an error at the first write.
+- **Column-level grants:** the detector inserts alerts with only the columns matching writes, so every new row is `pending`; it may update an event's sightings, withdrawal and closing, and an alert's status and reason, nothing else. It can reopen a withdrawn alert (ADR-031) but can't rewrite its payload or mark it sent, because that needs `sent_at`, which it can neither insert nor update. It can't delete anything or read emails. The API gets the same narrow insert, for the reverse match when a commute is saved. If either is ever buggy, the blast radius is small.
+- **An alert belongs to its commute's owner:** a composite foreign key `(commute_id, user_id)` → `commute (id, user_id)`. The review caught that two separate keys would have let a row name one rider and another's commute, and history reads by user.
+- **Columns beyond the spec's DDL:** `scheduled_end` and `closed_at` (the spec closes events by time), and `claimed_at` (the sweeper needs to know how long a row has been `sending`). The spec's own rules needed them; the DDL had missed them.
+- **Expand-only, NOLOGIN:** nothing existing changes, and the role can't log in until the detector's deploy gives it a password, so this migration can go out with the next API deploy without anything else changing.
+- **Alternative rejected:** one role for the detector and the worker, or reusing `api`. Separate roles make each service's rights readable in one grant list, and a bug in one can't do the other's job.
+- **Record:** `services/api/src/ghostbus_api/alembic/versions/0005_app_alerts.py`; `services/api/tests/test_app_alerts.py` (50 cases); API spec section 6; quiz 069.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

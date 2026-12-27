@@ -45,7 +45,7 @@ For each trip whose state in the snapshot is `CANCELED`:
 Then, for open events:
 
 4. If the trip's state is `SCHEDULED` in this snapshot and the snapshot's `fetched_at` is before the event's `scheduled_start`, set `withdrawn_at` (the cancellation was pulled; P1 sends a "may be running again" follow-up). An event with no `scheduled_start` is never withdrawn. A trip that is merely absent from a snapshot is not withdrawn either: the event stays open until step 5 closes it. ADR-031 is the source of this rule, and `rt_canceled` in the pipeline follows the same one (pipeline spec section 6.2), so alerts and outcomes agree.
-5. If the trip's scheduled end has passed, close the event. Canceled entries stay in the stream for hours after the trip's time, so events close by time, never by absence.
+5. If the trip's scheduled end has passed, close the event. An event with no scheduled times (its trip isn't in the schedule version in force) closes once 30:00 on its service date has passed (the service-date rule, pipeline spec section 5), so unmatched events don't stay open for ever. Canceled entries stay in the stream for hours after the trip's time, so events close by time, never by absence.
 
 On its first run the detector sees cancellations that were announced before it started. It records them as events with `first_seen_at` set to that snapshot, and the `too_late` rule keeps stale ones from being sent.
 
