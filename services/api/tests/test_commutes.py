@@ -343,3 +343,10 @@ def test_changes_need_the_sites_origin(alice: TestClient) -> None:
 
 def test_a_malformed_id_is_a_422_not_a_500(alice: TestClient) -> None:
     assert alice.delete("/v1/commutes/not-a-uuid", headers=JSON).status_code == 422
+
+
+@pytest.mark.parametrize("field", ["label", "line", "stop_id"])
+def test_a_nul_in_a_commute_is_a_422_not_a_500(alice: TestClient, field: str) -> None:
+    r = create(alice, **{field: "2\x00"})
+    assert r.status_code == 422
+    assert [e["field"] for e in r.json()["errors"]] == [field]

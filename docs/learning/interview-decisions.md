@@ -506,6 +506,16 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Rejected:** a `SELECT ... FOR UPDATE` on the user row as the lock (it would tangle with account deletion's locks); `ON CONFLICT DO UPDATE` for duplicates (it would silently overwrite a commute the rider forgot they had).
 - **Record:** API spec section 4.3 ("As built"); `services/api/src/ghostbus_api/routers/commutes.py`; `services/api/tests/test_commutes.py`; quiz 063.
 
+### 15ao. Text the database can't hold is refused where it enters (issue #83)
+
+- **The bug:** a NUL character (`%00` in a URL) in six `line` inputs, or inside a pagination cursor, reached PostgreSQL, which refuses it. The API answered 500 for what is just a bad request.
+- **Decision:** one function, `storable_text`, says whether PostgreSQL text can hold a value (no NUL, no unpaired surrogate). It is called where the values enter: in `find_line`, which every `line` input goes through (404, the existing answer for an unknown line), and in `cursor.decode` (400, the existing answer for a bad cursor).
+- **Why two calls:** the cursor is base64, so its NUL doesn't exist until it is decoded. Nothing that looks at the URL could see it.
+- **Why not `isprintable()`, which commutes use:** it also refuses characters such as a non-breaking space. Trip ids are Metro's; if one held such a character, the API would refuse a cursor it had just issued. Commute labels end up in emails, so the stricter rule stays there.
+- **Rejected:** turning every database `DataError` into a 4xx. It is a single place, but it would blame the client for our own bugs and hide them.
+- **A wrong guess the tests caught:** a cursor with a UTC offset of 16 hours or more looked like another 500, because `psql` refuses such a value. The test passed on the unfixed code: the driver sends timestamps in binary, already in UTC. That fix was dropped.
+- **Record:** API spec sections 1 and 4.1; `services/api/src/ghostbus_api/db.py`; `services/api/tests/test_unstorable_input.py`; quiz 064.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

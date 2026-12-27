@@ -26,3 +26,11 @@ def make_engine(database_url: str) -> Engine:
             "application_name": "ghostbus-api",
         },
     )
+
+
+def storable_text(value: str) -> bool:
+    """Whether PostgreSQL text can hold `value`. It refuses NUL and unpaired surrogates (which
+    have no UTF-8 form), and sending either is an error that would surface as a 500. Check text
+    from a request before it becomes a query parameter. Deliberately no stricter: ids come from
+    Metro, and refusing merely unusual characters could refuse a cursor this API issued."""
+    return not any(c == "\x00" or "\ud800" <= c <= "\udfff" for c in value)
