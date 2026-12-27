@@ -4,12 +4,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { call } = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock("@/lib/api/browser", () => ({ call }));
 
+// The list has its own tests; here it only has to appear, and to hand back a lost session.
+const { commuteList } = vi.hoisted(() => ({ commuteList: vi.fn() }));
+vi.mock("./CommuteList", () => ({
+  CommuteList: (props: { apiUrl: string; onSignedOut: () => void }) => {
+    commuteList(props);
+    return <button onClick={props.onSignedOut}>stub: session lost</button>;
+  },
+}));
+
 const { Account } = await import("./Account");
 
 const API = "https://api.example.test";
 const SIGNED_IN = { ok: true, data: { email: "rider@example.org" } };
 
-beforeEach(() => call.mockReset());
+beforeEach(() => {
+  call.mockReset();
+  commuteList.mockReset();
+});
 
 describe("Account", () => {
   it("shows which email is signed in", async () => {
@@ -152,5 +164,21 @@ describe("Account", () => {
     await screen.findByLabelText("Email address");
     expect(screen.queryByRole("status")).toBeNull();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("shows the rider's commutes once signed in, with the same callback every render", async () => {
+    call.mockResolvedValue(SIGNED_IN);
+    render(<Account apiUrl={API} />);
+    await screen.findByText(/Signed in as/);
+    expect(commuteList).toHaveBeenCalledWith(expect.objectContaining({ apiUrl: API }));
+    const callbacks = new Set(commuteList.mock.calls.map(([props]) => props.onSignedOut));
+    expect(callbacks.size).toBe(1);
+  });
+
+  it("goes back to the sign-in form when the list finds the session gone", async () => {
+    call.mockResolvedValue(SIGNED_IN);
+    render(<Account apiUrl={API} />);
+    fireEvent.click(await screen.findByRole("button", { name: "stub: session lost" }));
+    await screen.findByLabelText("Email address");
   });
 });

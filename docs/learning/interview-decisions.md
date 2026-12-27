@@ -516,6 +516,15 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **A wrong guess the tests caught:** a cursor with a UTC offset of 16 hours or more looked like another 500, because `psql` refuses such a value. The test passed on the unfixed code: the driver sends timestamps in binary, already in UTC. That fix was dropped.
 - **Record:** API spec sections 1 and 4.1; `services/api/src/ghostbus_api/db.py`; `services/api/tests/test_unstorable_input.py`; quiz 064.
 
+### 15ao. The commute list: small state, and a callback that must not change (M3)
+
+- **Decision:** the signed-in account page lists the rider's commutes with pause, resume and delete, in plain React state like the sign-in pages. TanStack Query (the web spec's choice for account pages) is still deferred: the JS budget is 180 KB and the framework alone is about 177 KB.
+- **A bug avoided:** the list fetches in an effect that depends on the parent's "session lost" callback. A callback defined inline is a new function on every render, so the effect would run, set state, re-render the parent, get a new callback, and fetch again, forever. The parent wraps it in `useCallback`, and a test checks the list received the same function on every render.
+- **404 means gone, not failed:** if a commute was deleted elsewhere (another tab), pausing it answers 404. The list drops it instead of showing an error the rider can't fix.
+- **Wall-clock times, never converted:** "07:15" is shown as 7:15 AM whatever the viewer's time zone, because it is the time at the stop in Los Angeles. Converting it would be wrong for a rider planning from another zone.
+- **Rejected:** optimistic updates (show "paused" before the server agrees): a failed pause would mean alerts the rider thinks are off still arrive; the list changes only after the API answers.
+- **Record:** web spec section 3 ("Commute list as built"); `web/components/account/CommuteList.tsx`; quiz 065.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

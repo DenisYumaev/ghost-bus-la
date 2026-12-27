@@ -5,13 +5,14 @@
  * when nobody is. Commutes and alert history join it as they are built (web spec section 3).
  * It renders in the browser because only the browser holds the session cookie (ADR-009).
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { call } from "@/lib/api/browser";
 import type { Schemas } from "@/lib/api/client";
 import { t } from "@/lib/messages";
 
 import { Announce } from "./Announce";
+import { CommuteList } from "./CommuteList";
 import { SignInForm } from "./SignInForm";
 
 type State =
@@ -44,6 +45,10 @@ export function Account({ apiUrl }: { apiUrl: string }) {
       current = false;
     };
   }, [apiUrl, attempt]);
+
+  // Stable, because the commute list's effect depends on it: a new function every render
+  // would fetch the list again on every render.
+  const sessionLost = useCallback(() => setState({ step: "signedOut", notice: "signedOut" }), []);
 
   function retry() {
     setState({ step: "loading" });
@@ -97,6 +102,7 @@ export function Account({ apiUrl }: { apiUrl: string }) {
   return (
     <div className="space-y-4">
       <p>{t("account.signedInAs", { email: state.email })}</p>
+      <CommuteList apiUrl={apiUrl} onSignedOut={sessionLost} />
       {state.failed && <p role="alert">{t("account.failed")}</p>}
       {state.confirming ? (
         <Announce className="space-y-3 rounded border border-border p-3">
