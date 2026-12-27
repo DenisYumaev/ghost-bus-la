@@ -24,20 +24,28 @@ Beyond the spec's DDL:
   - a suppressed row, and only a suppressed row, has one of the four reasons of section 5.3;
     a sent row, and only a sent row, has `sent_at`; a row being sent has `claimed_at`;
   - attempts run from 0 to 6 (five retries after the first, then `dead`, section 5.1);
-  - an event is seen, withdrawn and closed in that order, and ends after it starts.
+  - an event's sightings, withdrawal and closing come after its first sighting, closing after
+    withdrawal; it ends after it starts, and its start and end are known together (an
+    unmatched trip has neither and closes by service date, alerts spec section 3.3);
+  - an alert belongs to its commute's owner: (commute_id, user_id) references the commute,
+    so a row can't name one rider and another's commute (`commute_id_user` on app.commute
+    makes the pair referenceable).
 - An event can't be deleted while it has alerts (the foreign key has no cascade): an event is
   the record of what Metro announced, and alerts refer to it. A rider's deletion cascades to
   their commutes and so to their alerts, as the spec's account deletion requires.
 - `alert_outbox (cancellation_event_id)` serves the reopening of a withdrawn event (ADR-031
-  decision 4) and the foreign key; `(commute_id)` serves the cascade when a commute goes.
+  decision 4) and the foreign key; `(commute_id)` serves the cascade when a commute goes;
+  `(claimed_at) WHERE status = 'sending'` serves the sweeper.
 
 Privileges (ADR-007 decision 5). `detector` reads active commutes and the serving tables it
 matches against, upserts events, inserts alerts and returns withdrawn ones to pending, and
-moves its cursor and the trip-updates feed status. Its UPDATE rights are column by column:
-it can't rewrite an alert's payload or departure, or mark one sent (that needs `sent_at`).
+moves its cursor and the trip-updates feed status. Its INSERT and UPDATE rights on alerts are
+column by column: a row it inserts is pending, and it can't rewrite an alert's payload or
+departure, or mark one sent (that needs `sent_at`).
 It can delete nothing and can't read accounts, sessions or emails (the worker reads the
-address when it sends). `api` reads both tables (alert history) and writes neither; deleting a
-rider still removes their alerts, because a cascade runs with the table owner's rights.
+address when it sends). `api` reads both tables (alert history) and inserts pending alerts with the
+same columns, for the reverse match when a commute is saved; it updates nothing there. Deleting
+a rider still removes their alerts, because a cascade runs with the table owner's rights.
 `pipeline` gets nothing here.
 
 The detector role is created NOLOGIN, like the others in 0002: `ghostbus_api.roles` turns
@@ -84,6 +92,11 @@ CREATE TABLE app.cancellation_event (
     CONSTRAINT cancellation_event_withdrawn_after_seen CHECK (withdrawn_at >= first_seen_at),
     CONSTRAINT cancellation_event_closed_after_seen CHECK (closed_at >= first_seen_at),
     CONSTRAINT cancellation_event_ends_after_start CHECK (scheduled_end > scheduled_start),
+    -- Both known (the trip is in the schedule in force) or neither (an unmatched trip).
+    CONSTRAINT cancellation_event_times_together
+        CHECK ((scheduled_start IS NULL) = (scheduled_end IS NULL)),
+    -- Withdrawal happens before the start, closing after the end.
+    CONSTRAINT cancellation_event_closed_after_withdrawn CHECK (closed_at >= withdrawn_at),
     CONSTRAINT cancellation_event_one_per_run UNIQUE (source, source_key, service_date)
 );
 -- Current cancellations by line and date (M3 moves that endpoint onto events, ADR-029).
@@ -92,10 +105,14 @@ CREATE INDEX cancellation_event_line_idx ON app.cancellation_event (line, servic
 CREATE INDEX cancellation_event_open_idx ON app.cancellation_event (scheduled_end)
     WHERE closed_at IS NULL;
 
+-- The composite foreign key below needs (id, user_id) unique on commute. The table is small;
+-- building the index takes a SHARE lock (writes wait), bounded by lock_timeout above.
+ALTER TABLE app.commute ADD CONSTRAINT commute_id_user UNIQUE (id, user_id);
+
 CREATE TABLE app.alert_outbox (
     id                    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id               uuid NOT NULL REFERENCES app.users ON DELETE CASCADE,
-    commute_id            uuid NOT NULL REFERENCES app.commute ON DELETE CASCADE,
+    commute_id            uuid NOT NULL,
     cancellation_event_id bigint NOT NULL REFERENCES app.cancellation_event,
     alert_type            text NOT NULL,
     dedupe_key            text NOT NULL UNIQUE,
@@ -110,6 +127,10 @@ CREATE TABLE app.alert_outbox (
     claimed_at            timestamptz,
     created_at            timestamptz NOT NULL DEFAULT now(),
     sent_at               timestamptz,
+    -- The alert belongs to the commute's owner: a row naming another rider would show in
+    -- their history (GET /v1/alerts reads by user_id).
+    CONSTRAINT alert_outbox_commute_owner FOREIGN KEY (commute_id, user_id)
+        REFERENCES app.commute (id, user_id) ON DELETE CASCADE,
     CONSTRAINT alert_outbox_alert_type
         CHECK (alert_type IN ('announced_cancellation', 'likely_missing', 'reinstated')),
     CONSTRAINT alert_outbox_dedupe_key_form CHECK (
@@ -132,11 +153,21 @@ CREATE TABLE app.alert_outbox (
 CREATE INDEX alert_outbox_due_idx ON app.alert_outbox (next_attempt_at)
     WHERE status IN ('pending', 'failed');
 -- Alert history, newest first (GET /v1/alerts).
-CREATE INDEX alert_outbox_user_idx ON app.alert_outbox (user_id, created_at DESC);
+-- id breaks ties: one snapshot's alerts share created_at (the transaction's now()), and the
+-- history cursor must not skip or repeat them.
+CREATE INDEX alert_outbox_user_idx ON app.alert_outbox (user_id, created_at DESC, id DESC);
+-- The sweeper: rows stuck in sending (alerts spec section 5.2). Empty in steady state.
+CREATE INDEX alert_outbox_sending_idx ON app.alert_outbox (claimed_at) WHERE status = 'sending';
 CREATE INDEX alert_outbox_event_idx ON app.alert_outbox (cancellation_event_id);
 CREATE INDEX alert_outbox_commute_idx ON app.alert_outbox (commute_id);
 
+-- Both writers insert only what matching writes; a new row is always pending (the default),
+-- so neither can insert one that looks sent or suppressed.
 GRANT SELECT ON app.cancellation_event, app.alert_outbox TO api;
+-- The API matches a new or edited commute against open events in the same transaction
+-- (alerts spec section 4, the reverse direction).
+GRANT INSERT (user_id, commute_id, cancellation_event_id, alert_type, dedupe_key,
+              stop_departure_at, payload) ON app.alert_outbox TO api;
 
 DO $$
 BEGIN
@@ -151,7 +182,10 @@ ALTER ROLE detector
 
 GRANT USAGE ON SCHEMA app, ops, serving TO detector;
 GRANT SELECT ON app.commute TO detector;
-GRANT SELECT, INSERT ON app.cancellation_event, app.alert_outbox TO detector;
+GRANT SELECT, INSERT ON app.cancellation_event TO detector;
+GRANT SELECT ON app.alert_outbox TO detector;
+GRANT INSERT (user_id, commute_id, cancellation_event_id, alert_type, dedupe_key,
+              stop_departure_at, payload) ON app.alert_outbox TO detector;
 GRANT UPDATE (last_seen_at, withdrawn_at, closed_at) ON app.cancellation_event TO detector;
 GRANT UPDATE (status, suppress_reason) ON app.alert_outbox TO detector;
 GRANT SELECT, INSERT, UPDATE ON ops.consumer_cursor, ops.feed_status TO detector;
@@ -164,6 +198,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE pipeline IN SCHEMA serving GRANT SELECT ON TAB
 DOWNGRADE = """
 DROP TABLE app.alert_outbox;
 DROP TABLE app.cancellation_event;
+ALTER TABLE app.commute DROP CONSTRAINT commute_id_user;
 ALTER DEFAULT PRIVILEGES FOR ROLE pipeline IN SCHEMA serving REVOKE SELECT ON TABLES FROM detector;
 DROP OWNED BY detector;
 DROP ROLE IF EXISTS detector;

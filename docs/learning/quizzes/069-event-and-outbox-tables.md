@@ -32,7 +32,7 @@ A key built any other way. The unique constraint on `dedupe_key` is what makes o
 <details>
 <summary>Model answer</summary>
 
-`alert_outbox_sent_has_time` requires `sent_at` to be set exactly when the status is `sent`, and the detector has no right to update `sent_at`. Setting the status alone fails the check; setting `sent_at` fails the grant. Only the worker, which will have that column, can do it.
+`alert_outbox_sent_has_time` requires `sent_at` to be set exactly when the status is `sent`, and the detector has no right to update `sent_at`. Setting the status alone fails the check; setting `sent_at` fails the grant. Its INSERT is column-level too, without `status` or `sent_at`, so it can't insert a row that already looks sent. Only the worker, which will have that column, can do it.
 
 </details>
 
