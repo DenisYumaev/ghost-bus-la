@@ -79,6 +79,12 @@ export default async function LinePage({ params }: Props) {
         <StaleNotice dataAsOf={detail.data_as_of} now={new Date()} />
         <LineSummary name={name} rates={detail.summary} />
         <Link
+          href={`/alerts/new?line=${encodeURIComponent(detail.line_slug)}`}
+          className="inline-flex min-h-11 items-center text-accent underline"
+        >
+          {t("line.getAlerts", { name })}
+        </Link>
+        <Link
           href="/method"
           className="inline-flex min-h-11 items-center text-sm text-accent underline"
         >

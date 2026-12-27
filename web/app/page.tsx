@@ -60,6 +60,9 @@ export default async function Home() {
       <Link href="/lines" className="inline-flex min-h-11 items-center text-accent underline">
         {t("home.allLines")}
       </Link>
+      <Link href="/alerts/new" className="inline-flex min-h-11 items-center text-accent underline">
+        {t("home.getAlerts")}
+      </Link>
     </div>
   );
 }

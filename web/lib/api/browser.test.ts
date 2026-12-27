@@ -50,9 +50,14 @@ describe("call", () => {
     });
   });
 
-  it.each([400, 401, 403, 422, 503])("reports a %i by its status", async (status) => {
+  it.each([400, 401, 403, 422, 503])("reports a %i by its status and title", async (status) => {
     answerWith(Response.json({ title: "no" }, { status }));
-    expect(await call(API, "GET", "/v1/me")).toEqual({ ok: false, status });
+    expect(await call(API, "GET", "/v1/me")).toEqual({ ok: false, status, title: "no" });
+  });
+
+  it("reports a refusal without a problem document by its status alone", async () => {
+    answerWith(new Response("<html>bad gateway</html>", { status: 502 }));
+    expect(await call(API, "GET", "/v1/me")).toEqual({ ok: false, status: 502 });
   });
 
   it("reports a network failure as status 0", async () => {

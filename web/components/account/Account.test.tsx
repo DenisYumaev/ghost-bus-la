@@ -181,4 +181,18 @@ describe("Account", () => {
     fireEvent.click(await screen.findByRole("button", { name: "stub: session lost" }));
     await screen.findByLabelText("Email address");
   });
+
+  it("confirms a commute saved by the builder", async () => {
+    call.mockResolvedValue(SIGNED_IN);
+    render(<Account apiUrl={API} saved />);
+    const status = await screen.findByText(/Commute saved/);
+    expect(status.closest("[role=status]")).toBeTruthy();
+  });
+
+  it("says nothing about saving on a plain visit", async () => {
+    call.mockResolvedValue(SIGNED_IN);
+    render(<Account apiUrl={API} />);
+    await screen.findByText(/Signed in as/);
+    expect(screen.queryByText(/Commute saved/)).toBeNull();
+  });
 });
