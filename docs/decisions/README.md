@@ -19,7 +19,9 @@ Update this table in the same PR that adds or changes an ADR.
 | [002](002-product-direction.md) | Build a rider-facing product (web, API, alerts) on the pipeline | Accepted | Supersedes the v1 spec |
 | [003](003-operating-standards.md) | Operating standards: explain-back merge gate (predictions optional), SLOs and error budget, incident log, tools on evidence | Accepted; decision 1 superseded | → 022 |
 | [004](004-bronze-storage-guardrails.md) | Bronze storage: content-addressed keys, conditional writes, deny-delete and no-overwrite policy, instance role, remote state | Accepted | Supersedes 001 decision 6's key format |
+| [006](006-hot-path-separate-from-batch.md) | The alert hot path (the detector, from the spool to Postgres) is separate from the batch pipeline; the two agree by shared rules and a property test | Accepted | Writes out SPEC section 5 |
 | [007](007-postgres-serving-atomic-swap.md) | Postgres serves precomputed aggregates; publish swaps tables atomically and owns the serving DDL; Alembic owns `ops` and `app` | Accepted | Settles who defines the serving tables and the role model (specs silent) |
+| [008](008-transactional-outbox.md) | Alerts go through a transactional outbox: written with the event, sent by a worker outside any transaction, effectively-once by `dedupe_key` and the provider's idempotency key | Accepted | Writes out SPEC section 5 |
 | [009](009-passwordless-email-links-server-side-sessions.md) | Sign-in is an emailed single-use link; sessions live in Postgres; origin check on every write | Accepted | Writes out SPEC section 5 |
 | [010](010-verification-is-a-post-from-a-page.md) | A sign-in link opens a page that POSTs the token; a GET never signs anyone in | Accepted | Writes out SPEC section 5 |
 | [013](013-sync-fastapi-with-a-pool.md) | Sync FastAPI endpoints with a connection pool, server-side timeouts, served by uvicorn | Accepted | Adds uvicorn to the stack |
@@ -50,8 +52,6 @@ Already decided in `docs/SPEC.md` section 5, which holds the one-line why and th
 | 012 | Postgres on the VM with nightly dumps to S3 | M2 |
 | 017 | Web on Vercel, API on the VM, same parent domain | M2 |
 | 019 | No staging environment | M2 |
-| 006 | Hot path separate from batch path | M3 |
-| 008 | Transactional outbox for alerts, at-least-once plus idempotency keys | M3 |
 | 014 | In-process TTL cache plus HTTP caching; no Redis | M5 |
 | 005 | Likely-missing detector: micro-batch baseline first, streaming only on evidence | M5–M6 |
 | 020 | Dataset on Hugging Face and GitHub Releases, not a public bucket | M6 |

@@ -8,6 +8,7 @@ members = [
     "ghostbus-api",
     "ghostbus-core",
     "ghostbus-decode",
+    "ghostbus-detector",
     "ghostbus-ingest",
     "ghostbus-publish",
 ]
@@ -558,6 +559,17 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.1" },
     { name = "ghostbus-core", editable = "packages/ghostbus_core" },
 ]
+
+[[package]]
+name = "ghostbus-detector"
+version = "0.1.0"
+source = { editable = "services/detector" }
+dependencies = [
+    { name = "ghostbus-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ghostbus-core", editable = "packages/ghostbus_core" }]
 
 [[package]]
 name = "ghostbus-ingest"

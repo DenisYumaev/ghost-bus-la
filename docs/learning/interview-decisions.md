@@ -579,6 +579,18 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **What it costs:** a migration adds `duplicate` to the allowed suppression reasons, and the worker judges rows in claim order inside one transaction (so two rows in one batch can't both pass) and takes `pg_try_advisory_xact_lock` on (rider, event), skipping instead of waiting so no lock order can deadlock (alerts spec section 5.3). The claim orders by `(stop_departure_at, id)` so the winner is the same on every replay. Both come with the worker PR.
 - **Record:** alerts spec sections 4 and 5.3; `docs/ideas.md`.
 
+### 15av. The detector's core: a pure state machine with the snapshot as its clock (M3; ADR-006, ADR-031)
+
+- **Decision:** the detector's decisions live in two pure modules with no database or I/O. `reports.choose` picks one report per (trip, service date) in a snapshot, in `stg_trip_reports`' order. `events.observe` takes an event (or none), the trip's state in a snapshot and the snapshot's `fetched_at`, and returns the new event and what changed: created, sighted, withdrawn, reopened, closed. The database layer (next PR) only turns those changes into writes.
+- **Why pure:** every rule that decides whether a rider gets an email can be tested exhaustively and fast, including generated sequences of hundreds of snapshots, without Postgres. The SQL layer is then thin enough to test with a handful of integration cases.
+- **The snapshot's fetch time is the only clock:** catching up after an outage gives the same events as reading live, and redoing a snapshot after a crash changes nothing (a property test applies every snapshot twice).
+- **Agreement with the site, tested:** a Hypothesis test generates sequences of CANCELED, SCHEDULED, absent and other states and checks the detector's final withdrawn flag against `not rt_canceled`, written out from the SQL. That needs one non-obvious rule: a CANCELED after an event closed still clears a withdrawal, because in the pipeline any CANCELED after the last SCHEDULED makes the trip canceled.
+- **A test that lied, found by planting bugs:** the first generator drew random minutes, and a `<` changed to `<=` at the scheduled start passed every test, because a fetch exactly at the start was too rare. The generator now draws the edges (the start, the end, a minute either side) on purpose; four planted bugs each fail it.
+- **Alternative rejected:** write the rules directly as SQL upserts in the snapshot transaction. Fewer layers, but the withdrawal and reopening rules would be testable only against a real database, one case at a time.
+- **A rewound cursor is harmless:** a snapshot older than anything the event records (last sighting, withdrawal, closing) changes nothing. Without it, reprocessing a day by hand could reopen a later withdrawal, or write a withdrawal before the first sighting, which the table refuses. A property runs a sequence again from a random earlier point and checks the event ends the same.
+- **The hot path and the outbox (ADR-006, ADR-008), moved here from "Planned":** two paths from the same raw bytes, the detector depending on nothing from the batch path; and alerts written as rows with the event, sent by a worker outside any transaction, effectively-once by `dedupe_key` plus the provider's idempotency key.
+- **Record:** `services/detector/src/ghostbus_detector/reports.py`, `events.py`; `services/detector/tests/` (35 tests); ADR-006, ADR-008; quiz 072.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
@@ -603,8 +615,6 @@ One line each for now; each gets a full entry when its PR lands. Source: `docs/S
 
 | Decision | Short why | Rejected |
 | --- | --- | --- |
-| Hot path (alerts) separate from batch path (stats) | Alerts need seconds; stats need correctness | One pipeline: alert latency tied to batch runtime |
-| Transactional outbox, at-least-once plus idempotency keys | Correct under crashes without a broker | Email sent inline (lost or duplicated on a crash); Kafka or SQS for one consumer |
 | Postgres serves precomputed aggregates; atomic table swap | Fast reads; the API never sees a half-loaded table | API queries Parquet directly |
 | DuckDB and dbt on Parquet, no warehouse | Free and fast at this size; same SQL moves to a warehouse later | Snowflake or BigQuery: cost |
 | cron first, Airflow in M4 | Feel the need (retries, backfills) before adopting the tool | Airflow from day one |
