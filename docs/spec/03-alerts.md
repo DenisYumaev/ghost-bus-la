@@ -6,7 +6,7 @@ The hot path: from a new cancellation in Metro's feed to an email in a rider's i
 
 | Goal | Target |
 | --- | --- |
-| **Never duplicate:** one alert per commute per canceled trip, under any crash, retry, or replay | Zero duplicates; proven by tests |
+| **Never duplicate:** one outbox row per commute per canceled trip, and one email per rider per canceled trip (section 5.3, `duplicate`), under any crash, retry, or replay | Zero duplicates; proven by tests |
 | **Never silently drop:** every match becomes `sent`, `suppressed` (with a reason), or `dead` (and pages the owner) | No row stays `pending` or `failed` past 15 minutes |
 | **Fast:** p95 of `sent_at − first_seen_at` | ≤ 120 s |
 | **Honest:** say what Metro announced, when, and where the data comes from | Every email |
@@ -57,7 +57,11 @@ If a snapshot fails to parse, or its schema fingerprint isn't approved, the dete
 
 ## 4. Matching events to commutes
 
-A commute matches an event when the canceled trip is scheduled to depart the commute's stop, on one of the commute's days, inside the commute's time window.
+A commute matches an event when the canceled trip is scheduled to depart the commute's stop, on one of the commute's days, inside the commute's time window. The window includes its start and excludes its end (`window_start <= departure < window_end`; owner, 2026-12-27): a trip at 08:00 belongs to an 08:00–09:00 commute, not to a 07:00–08:00 one.
+
+**Overlapping commutes** (07:00–08:00 and 07:30–08:30 at the same stop) each get their own outbox row; the duplicate is suppressed at claim time (section 5.3), so the rider gets one email per canceled trip. The rule keys on rider and event, not stop: a rider with commutes at two stops of the same trip also gets one email, naming the earliest departure (owner's choice, 2026-12-27: one email per rider per canceled trip).
+
+A window must end before 24:00 (API spec section 4.3), so with the half-open rule a departure in the last minute before midnight (23:59:xx) matches no commute. Accepted: it is one minute a day, and a rider who needs it creates a commute starting at 00:00 the next day. The detector's match and the API's reverse match (below) use the same `>= start and < end` predicate.
 
 - Resolve the trip's departure time at the rider's stop from `serving.trip_stop_time` for the schedule version in force. Convert with the service-date rule (pipeline spec, section 5) to a UTC timestamp, then to local calendar date and time in `America/Los_Angeles`.
 - **A trip that serves the rider's stop twice** (loop routes: 986 trip-stop pairs in the Nov 15 schedule): the earliest visit that matches the commute's day and window is the one alerted, so `stop_departure_at` is deterministic. Still one alert per (commute, event): the `dedupe_key` has no stop sequence.
@@ -82,7 +86,8 @@ join serving.trip_stop_time st
 where c.active
   and c.line = :line and c.direction_id = :direction_id
   and (extract(isodow from st.departure_utc at time zone 'America/Los_Angeles')::int - 1) = any (c.days_of_week)
-  and (st.departure_utc at time zone 'America/Los_Angeles')::time between c.window_start and c.window_end
+  and (st.departure_utc at time zone 'America/Los_Angeles')::time >= c.window_start
+  and (st.departure_utc at time zone 'America/Los_Angeles')::time <  c.window_end
 on conflict (dedupe_key) do nothing;
 ```
 
@@ -105,7 +110,7 @@ pending ──claim──► sending ──ok──► sent
 ```sql
 select id from app.alert_outbox
 where status in ('pending', 'failed') and next_attempt_at <= now()
-order by stop_departure_at
+order by stop_departure_at, id
 limit 20
 for update skip locked;
 ```
@@ -122,6 +127,7 @@ A sweeper returns rows stuck in `sending` for more than 2 minutes to `failed`. T
 | `commute_inactive` | The commute was paused or deleted |
 | `withdrawn` | The event was withdrawn before sending |
 | `user_rate_limit` | More than 20 alerts to this user today (protects against a feed glitch) |
+| `duplicate` | The same rider has another row for the same event and alert type that is `sending`, `sent` or `failed`, or that is `pending` and sorts before this one by `(stop_departure_at, id)`: two overlapping commutes matched one trip (owner, 2026-12-27). `failed` counts because a timeout can follow a send the provider accepted, and the retry carries the other row's idempotency key. Rows are judged in claim order inside the claim transaction, so of two rows in one batch the first becomes `sending` and the second then sees it. Two workers are kept apart by `pg_try_advisory_xact_lock` on (rider, event): a worker that can't take it skips the row this round, so no lock order can deadlock. A `duplicate` row is final: if the row that was sent later goes `dead` or `too_late`, the duplicate isn't revived (overlapping commutes at one stop share a departure and so a fate; `dead` pages the owner). Needs a migration adding the reason to `alert_outbox_suppress_reason` |
 
 Suppressed rows are kept. The share suppressed as `too_late` is a product metric: how often Metro's announcement arrives too late to act on.
 
@@ -222,8 +228,8 @@ Alert rules and their runbook entries are in the infra spec.
 
 ## 10. Tests
 
-- **Unit:** stable key; diff logic (new, seen again, withdrawn, canceled again after a withdrawal, a stale `SCHEDULED` duplicate, expired); local day and time matching across midnight and on DST change dates; suppression rules; retry schedule.
+- **Unit:** stable key; a departure at exactly `window_end` doesn't match, and touching windows (07:00–08:00, 08:00–09:00) each take only their own trips; `duplicate` suppression (a `failed` sibling, two siblings in one claim batch, siblings at two stops); diff logic (new, seen again, withdrawn, canceled again after a withdrawal, a stale `SCHEDULED` duplicate, expired); local day and time matching across midnight and on DST change dates; suppression rules; retry schedule.
 - **Integration (real Postgres):** snapshot to outbox in one transaction; commute created after an event still matches; account deletion removes pending alerts.
-- **Property-based (Hypothesis):** generate random sequences of snapshots, replays, detector crashes (abort at a random statement), and worker crashes. Invariants: at most one `sent` row per `dedupe_key`; every matched (commute, event) pair has exactly one outbox row; no row is `sent` after its `too_late` cutoff; for any sequence of states, the event's final withdrawn flag equals `not rt_canceled` as the pipeline computes it (ADR-031 decision 7).
+- **Property-based (Hypothesis):** generate random sequences of snapshots, replays, detector crashes (abort at a random statement), and worker crashes. Invariants: at most one `sent` row per `dedupe_key`, and at most one `sent` row per (rider, event, alert type); every matched (commute, event) pair has exactly one outbox row; no row is `sent` after its `too_late` cutoff; for any sequence of states, the event's final withdrawn flag equals `not rt_canceled` as the pipeline computes it (ADR-031 decision 7).
 - **Replay test:** a recorded day of real cancellation snapshots runs through detector and worker with the file adapter; the set of emails is identical across three runs.
-- **Concurrency:** two workers against 500 pending rows; every row sent exactly once.
+- **Concurrency:** two workers against 500 pending rows, some of them overlapping commutes of one rider; every row is sent exactly once or suppressed as `duplicate`, and every (rider, event) gets exactly one email.
