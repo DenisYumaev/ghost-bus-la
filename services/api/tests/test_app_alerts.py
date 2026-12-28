@@ -326,6 +326,7 @@ def test_the_detector_can_do_its_job(migrated: str, warehouse: Path) -> None:
             # Read what matching needs: commutes and the schedule.
             assert con.execute(text("SELECT count(*) FROM app.commute")).scalar_one() == 1
             con.execute(text("SELECT count(*) FROM serving.trip_stop_time"))
+            con.execute(text("SELECT count(*) FROM serving.trip"))
             con.execute(text("SELECT count(*) FROM serving.schedule_version"))
             # Upsert an event, write its alert, return a withdrawn-suppressed row to pending.
             event_id = con.execute(INSERT_EVENT, event()).scalar_one()
@@ -400,6 +401,7 @@ def test_the_detector_can_do_its_job(migrated: str, warehouse: Path) -> None:
     try:
         with detector.connect() as con:
             con.execute(text("SELECT count(*) FROM serving.trip_stop_time"))
+            con.execute(text("SELECT count(*) FROM serving.trip"))
     finally:
         detector.dispose()
 
@@ -495,6 +497,7 @@ def test_the_detector_reads_serving_tables_published_before_it_existed(
     try:
         with detector.connect() as con:
             con.execute(text("SELECT count(*) FROM serving.trip_stop_time"))
+            con.execute(text("SELECT count(*) FROM serving.trip"))
     finally:
         detector.dispose()
         downgrade_to_base(database_url)

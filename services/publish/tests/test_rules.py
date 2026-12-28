@@ -100,7 +100,7 @@ def test_only_grow_in_steps_tables_skip_the_guard() -> None:
     unguarded = {t.name for t in TABLES if t.max_change is None}
     assert unguarded == {
         "schedule_version", "line", "line_direction", "line_stop", "line_trend", "method_param",
-        "cancellation_current", "cancellation_as_of", "trip_stop_time",
+        "cancellation_current", "cancellation_as_of", "trip_stop_time", "trip",
     }  # fmt: skip
 
 

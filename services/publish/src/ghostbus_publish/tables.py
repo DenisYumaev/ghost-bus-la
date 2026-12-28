@@ -45,6 +45,15 @@ TABLES: tuple[ServingTable, ...] = (
         max_change=None,  # doubles while a new ZIP waits to start, halves once the old one ends
     ),
     ServingTable(
+        "trip",
+        # A canceled trip's line, direction and scheduled start and end, from the schedule
+        # (alerts spec section 4), for the same versions as trip_stop_time. Tens of
+        # thousands of rows a version.
+        "SELECT * FROM dim_trip_schedule",
+        key=("schedule_version", "trip_id"),  # the detector's lookup is the key itself
+        max_change=None,  # steps with trip_stop_time as versions come and go
+    ),
+    ServingTable(
         "reliability",
         "SELECT * FROM fct_reliability",
         key=("line", "direction_id", "time_window", "day_type", "hour_local"),

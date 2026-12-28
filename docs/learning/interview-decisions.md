@@ -555,7 +555,7 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Loop trips:** 986 trip-stop pairs visit the same stop twice; the earliest visit matching the commute is the one alerted, still one alert per (commute, event).
 - **Alternative rejected:** have the detector read stop times from the ZIP itself. That would put GTFS parsing on the hot path and give two places that know the schedule. The warehouse already builds and tests it.
 - **Seconds, not times:** `departure_s` stays GTFS seconds from noon minus 12 h, because times pass 24:00 (hard rule 5); the detector applies the service-date rule once, in Python, where it is property-tested.
-- **Record:** `pipeline/dbt/models/gold/dim_trip_stop_time.sql` (two unit tests and a grain test); `services/publish/src/ghostbus_publish/tables.py`; quiz 068.
+- **Record:** `pipeline/dbt/models/gold/dim_trip_stop_time.sql` (a unit test and a grain test); since 15aw the version rule and its unit tests are in `int_matching_versions`; `services/publish/src/ghostbus_publish/tables.py`; quiz 068.
 
 ### 15at. The event and outbox tables, and a detector that can do only its job (M3)
 
@@ -578,6 +578,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Accepted gap:** a `duplicate` row is final. If the row that was sent later goes `dead`, the duplicate isn't revived; `dead` pages the owner anyway.
 - **What it costs:** a migration adds `duplicate` to the allowed suppression reasons, and the worker judges rows in claim order inside one transaction (so two rows in one batch can't both pass) and takes `pg_try_advisory_xact_lock` on (rider, event), skipping instead of waiting so no lock order can deadlock (alerts spec section 5.3). The claim orders by `(stop_departure_at, id)` so the winner is the same on every replay. Both come with the worker PR.
 - **Record:** alerts spec sections 4 and 5.3; `docs/ideas.md`.
+
+### 15aw. A canceled trip's line and times come from the schedule, not the feed (M3)
+
+- **The problem:** to match a cancellation to commutes the detector needs the trip's line and direction (a commute is saved by line, direction and stop) and its scheduled start and end (withdrawal is judged against the start, closing against the end). `serving.trip_stop_time` has only stops and departures, and the outcome tables have line and times only for service dates already built, never today's.
+- **Decision:** a small serving table, `serving.trip`: one row per trip in the versions matching can still need, with `line`, `direction_id`, `start_s`, `end_s`. The detector looks a canceled trip up by (version in force, trip ID).
+- **Alternative rejected:** take the route and direction from the feed's trip descriptor. Both fields are optional in GTFS-realtime, and a missing or wrong one fails silently: the event matches no commute and nobody is alerted. The trip ID already matches the schedule exactly (9,532 of 9,532 on Nov 15), so the schedule can answer, and its `line` is the exact text a commute stores.
+- **Alternative rejected:** derive start and end from `serving.trip_stop_time` (first and last row). It would work today, but the end there is the last stop's departure, while the outcome tables use its arrival; two definitions of "the trip's end" would drift.
+- **One rule for which versions:** the "versions matching can still need" rule moved into its own model, `int_matching_versions`, read by both tables. A dbt test fails the build if the two ever hold different trips in the warehouse. In Postgres each table swaps in its own transaction, so they can still disagree for a moment during a publish; the detector treats a trip found in only one as unmatched.
+- **What the reviews caught:** `direction_id` is optional in the schedule too, and the upstream check let a NULL through, the same silent miss I was avoiding in the feed; now a NULL stops the build (Metro has none). And the event table requires an end after the start, which a one-stop trip wouldn't have: dbt refuses an end before the start, and the detector stores an equal one a second later.
+- **What it costs:** one more table to publish (tens of thousands of rows a version), and the detector depends on a publish having run since the newest schedule ZIP, which it already did for stop times.
+- **Record:** `pipeline/dbt/models/gold/dim_trip_schedule.sql`, `pipeline/dbt/models/intermediate/int_matching_versions.sql`, `pipeline/dbt/tests/trip_schedules_and_stop_times_hold_the_same_trips.sql`; alerts spec section 4; quiz 073.
 
 ### 16. Ingest every line; scope the headline numbers
 

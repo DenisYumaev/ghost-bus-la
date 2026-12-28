@@ -492,9 +492,46 @@ models:
         # the build stops and someone decides (interpolate, or refuse the stop in the builder).
         data_tests: [not_null]
 
+  - name: int_matching_versions
+    description: >
+      The schedule versions commute matching can still need, one row each: those in force on
+      the newest service date built or the day before (yesterday's service date still runs
+      past midnight), and any that start later. dim_trip_stop_time and dim_trip_schedule both
+      read it, so they always keep the same versions.
+    columns:
+      - name: schedule_version
+        data_tests: [not_null, unique]
+
+  - name: dim_trip_schedule
+    description: >
+      One row per trip in the schedule versions commute matching can still need
+      (int_matching_versions): its line, direction, and scheduled start and end in GTFS seconds,
+      computed as int_schedule_expanded does. The detector reads it to give a cancellation its
+      line, direction and times from the schedule, never from the feed (alerts spec section
+      4). Feeds serving.trip.
+    data_tests:
+      - unique_combination:
+          arguments: {columns: [schedule_version, trip_id]}
+    columns:
+      - name: line
+        data_tests: [not_null]
+      - name: direction_id
+        # Optional in GTFS, and dim_trips' accepted_values lets a NULL through. Here a NULL
+        # would match no commute and raise nothing, the silent miss this table exists to
+        # prevent. Metro's versions have none (0 of 33,064 and 0 of 33,614); if a new ZIP has
+        # some, the build stops and someone decides.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: [0, 1]}
+      - name: start_s
+        data_tests: [not_null]
+      - name: end_s
+        data_tests: [not_null]
+
 unit_tests:
-  - name: dim_trip_stop_time_keeps_only_the_versions_matching_can_need
-    model: dim_trip_stop_time
+  - name: int_matching_versions_keeps_only_the_versions_matching_can_need
+    model: int_matching_versions
     given:
       - input: ref('int_service_dates')
         rows:
@@ -508,22 +545,12 @@ unit_tests:
           - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
           - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
           - {version_id: X, valid_from: "2026-12-21", valid_to: "2026-12-20", ever_in_force: false}
-      - input: ref('dim_stop_times')
-        rows:
-          - {schedule_version: A, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25200}
-          - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25260}
-          - {schedule_version: B, trip_id: t1, stop_sequence: 2, stop_id: S2, arrival_s: 25800, departure_s: null}
-          - {schedule_version: B, trip_id: t2, stop_sequence: 1, stop_id: S1, arrival_s: 91200, departure_s: 91200}
-          - {schedule_version: X, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25200}
     expect:
       rows:
-        - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, departure_s: 25260}
-        - {schedule_version: B, trip_id: t1, stop_sequence: 2, stop_id: S2, departure_s: 25800}
-        # 25:20 on the service date: past midnight stays in GTFS seconds; the detector converts.
-        - {schedule_version: B, trip_id: t2, stop_sequence: 1, stop_id: S1, departure_s: 91200}
+        - {schedule_version: B}
 
-  - name: dim_trip_stop_time_keeps_yesterdays_version_on_a_new_schedules_first_day
-    model: dim_trip_stop_time
+  - name: int_matching_versions_keeps_yesterdays_version_on_a_new_schedules_first_day
+    model: int_matching_versions
     given:
       - input: ref('int_service_dates')
         rows:
@@ -534,17 +561,13 @@ unit_tests:
           # Dec 13 is B's first day; A's Dec 12 trips still run past midnight into Dec 13.
           - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
           - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
-      - input: ref('dim_stop_times')
-        rows:
-          - {schedule_version: A, trip_id: night, stop_sequence: 1, stop_id: S1, arrival_s: 93600, departure_s: 93600}
-          - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25260}
     expect:
       rows:
-        - {schedule_version: A, trip_id: night, stop_sequence: 1, stop_id: S1, departure_s: 93600}
-        - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, departure_s: 25260}
+        - {schedule_version: A}
+        - {schedule_version: B}
 
-  - name: dim_trip_stop_time_keeps_a_version_that_starts_after_the_newest_date
-    model: dim_trip_stop_time
+  - name: int_matching_versions_keeps_a_version_that_starts_after_the_newest_date
+    model: int_matching_versions
     given:
       - input: ref('int_service_dates')
         rows:
@@ -554,14 +577,84 @@ unit_tests:
           # The day before a service change: A ends today, B is published and starts tomorrow.
           - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
           - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
+    expect:
+      rows:
+        - {schedule_version: A}
+        - {schedule_version: B}
+
+  - name: int_matching_versions_with_no_service_dates_keeps_only_the_open_ended_version
+    model: int_matching_versions
+    given:
+      # An empty sync range: there is no newest date to compare valid_to with, so only the
+      # version with no end is kept. trip_stop_times_cover_the_newest_service_dates fails
+      # such a build; this pins what the model returns, so the rule can't change unnoticed.
+      - input: ref('int_service_dates')
+        rows: []
+      - input: ref('dim_schedule_version')
+        rows:
+          - {version_id: A, valid_from: "2026-11-15", valid_to: "2026-12-12", ever_in_force: true}
+          - {version_id: B, valid_from: "2026-12-13", valid_to: null, ever_in_force: true}
+    expect:
+      rows:
+        - {schedule_version: B}
+
+  - name: dim_trip_stop_time_keeps_the_matching_versions_and_falls_back_to_the_arrival
+    model: dim_trip_stop_time
+    given:
+      - input: ref('int_matching_versions')
+        rows:
+          - {schedule_version: B}
       - input: ref('dim_stop_times')
         rows:
           - {schedule_version: A, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25200}
           - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 25200, departure_s: 25260}
+          - {schedule_version: B, trip_id: t1, stop_sequence: 2, stop_id: S2, arrival_s: 25800, departure_s: null}
+          - {schedule_version: B, trip_id: t2, stop_sequence: 1, stop_id: S1, arrival_s: 91200, departure_s: 91200}
     expect:
       rows:
-        - {schedule_version: A, trip_id: t1, stop_sequence: 1, stop_id: S1, departure_s: 25200}
         - {schedule_version: B, trip_id: t1, stop_sequence: 1, stop_id: S1, departure_s: 25260}
+        - {schedule_version: B, trip_id: t1, stop_sequence: 2, stop_id: S2, departure_s: 25800}
+        # 25:20 on the service date: past midnight stays in GTFS seconds; the detector converts.
+        - {schedule_version: B, trip_id: t2, stop_sequence: 1, stop_id: S1, departure_s: 91200}
+
+  - name: dim_trip_schedule_takes_line_direction_and_times_from_the_schedule
+    model: dim_trip_schedule
+    given:
+      - input: ref('int_matching_versions')
+        rows:
+          - {schedule_version: B}
+      - input: ref('dim_trips')
+        rows:
+          - {schedule_version: A, trip_id: t1, route_id: "720-1", direction_id: 0}
+          - {schedule_version: B, trip_id: t1, route_id: "720-2", direction_id: 1}
+          - {schedule_version: B, trip_id: loop, route_id: "901-2", direction_id: 0}
+          - {schedule_version: B, trip_id: one, route_id: "901-2", direction_id: 1}
+          # A trip with no stop times can't be matched or timed: left out.
+          - {schedule_version: B, trip_id: empty, route_id: "720-2", direction_id: 0}
+      - input: ref('dim_routes')
+        rows:
+          - {schedule_version: A, route_id: "720-1", line: "720"}
+          - {schedule_version: B, route_id: "720-2", line: "720"}
+          - {schedule_version: B, route_id: "901-2", line: "901"}
+      - input: ref('dim_stop_times')
+        rows:
+          - {schedule_version: A, trip_id: t1, stop_sequence: 1, stop_id: S1, arrival_s: 100, departure_s: 100}
+          # Stop sequences needn't start at 1 or be consecutive; the middle stop sets nothing.
+          - {schedule_version: B, trip_id: t1, stop_sequence: 3, stop_id: S1, arrival_s: 25200, departure_s: 25260}
+          - {schedule_version: B, trip_id: t1, stop_sequence: 5, stop_id: S2, arrival_s: 25500, departure_s: 25500}
+          - {schedule_version: B, trip_id: t1, stop_sequence: 9, stop_id: S3, arrival_s: 25800, departure_s: 25900}
+          # The first stop has only an arrival and the last only a departure; past 24:00.
+          - {schedule_version: B, trip_id: loop, stop_sequence: 1, stop_id: S1, arrival_s: 86000, departure_s: null}
+          - {schedule_version: B, trip_id: loop, stop_sequence: 2, stop_id: S1, arrival_s: null, departure_s: 91200}
+          # One stop: the first and the last stop are the same row, and the trip has no length.
+          - {schedule_version: B, trip_id: one, stop_sequence: 1, stop_id: S4, arrival_s: 30000, departure_s: 30000}
+    expect:
+      rows:
+        # Start is the first stop's departure, end the last stop's arrival (int_schedule_expanded).
+        - {schedule_version: B, trip_id: t1, line: "720", direction_id: 1, start_s: 25260, end_s: 25800}
+        - {schedule_version: B, trip_id: loop, line: "901", direction_id: 0, start_s: 86000, end_s: 91200}
+        - {schedule_version: B, trip_id: one, line: "901", direction_id: 1, start_s: 30000, end_s: 30000}
+
   - name: stg_fetch_log_collapses_repeated_lines_and_keeps_only_fetches
     model: stg_fetch_log
     given:
