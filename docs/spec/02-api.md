@@ -311,6 +311,7 @@ Notes for the build:
 | `serving.line_direction` | schedule version × line × direction | Headsigns |
 | `serving.line_stop` | schedule version × line × direction × stop (a loop's repeated stop once; `stop_order` 1..n) | Stop pickers, validation against the version in force on the rider's date |
 | `serving.trip_stop_time` | schedule version × trip × stop sequence, for the versions in force on the newest service date built and the day before, and any later one | Commute matching; index on (`schedule_version`, `trip_id`, `stop_id`). Columns: `stop_id`, `departure_s` (GTFS seconds; the arrival when a stop has no departure) |
+| `serving.trip` | schedule version × trip, for the same versions as `serving.trip_stop_time` (dbt `int_matching_versions` feeds both) | The detector's lookup of a canceled trip by its key: `line`, `direction_id`, `start_s`, `end_s` (GTFS seconds, as `int_schedule_expanded` computes them: first stop's departure, last stop's arrival). From dbt `dim_trip_schedule`; `direction_id` is never NULL (dbt refuses one). In the warehouse a dbt test checks it holds exactly the trips `dim_trip_stop_time` has stops for; in Postgres the two tables swap separately, so the detector handles a trip found in only one (alerts spec section 4) |
 | `serving.schedule_version` | version | Version in force |
 | `serving.reliability` | line × direction × day type × hour × window | Reliability grid |
 | `serving.stop_reliability` (P1) | adds stop | Stop view |

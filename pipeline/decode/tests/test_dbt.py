@@ -215,6 +215,29 @@ def test_line_tables_end_to_end(warehouse: Path) -> None:
     assert all(has_headsign and first == 1 for _, _, has_headsign, first in got)
 
 
+def test_trip_schedules_agree_with_the_expanded_schedule(warehouse: Path) -> None:
+    """The detector's trip table gives each trip the line, direction and times the outcome
+    tables give it, and holds exactly the trips whose stop times matching can read."""
+    trips = rows(
+        warehouse,
+        "SELECT schedule_version, trip_id, line, direction_id, start_s, end_s"
+        " FROM dim_trip_schedule ORDER BY ALL",
+    )
+    assert trips
+    assert trips == rows(
+        warehouse,
+        "SELECT DISTINCT schedule_version, trip_id, line, direction_id, start_s, end_s"
+        " FROM int_schedule_expanded WHERE schedule_version IN"
+        " (SELECT schedule_version FROM int_matching_versions) ORDER BY ALL",
+    )
+    assert [t[:2] for t in trips] == rows(
+        warehouse,
+        "SELECT DISTINCT schedule_version, trip_id FROM dim_trip_stop_time ORDER BY ALL",
+    )
+    # T2 ends at 29:45: times past midnight stay GTFS seconds.
+    assert (29 * 3600 + 45 * 60) in {t[5] for t in trips}
+
+
 def test_every_threshold_var_is_on_the_method_page() -> None:
     """A new dbt var that changes published numbers must appear in dim_method_params (or its
     nightly half), or be excluded here with a reason: otherwise the method page silently omits
