@@ -1,0 +1,19 @@
+[project]
+name = "ghostbus-detector"
+version = "0.1.0"
+description = "Turns announced cancellations in Metro's trip-update snapshots into events and outbox rows (alerts spec section 3). Not affiliated with LA Metro."
+requires-python = ">=3.12,<3.13"
+# The hot path (ADR-006): nothing from the batch path (no DuckDB, dbt or derived output), so the
+# detector keeps working when the batch pipeline is slow or broken. A read-only S3 client comes
+# with the catch-up-from-bronze PR (alerts spec section 3.1).
+dependencies = [
+    "ghostbus-core",  # service_date.to_utc: the one implementation of the service-date rule
+]
+
+[tool.uv.sources]
+ghostbus-core = { workspace = true }
+
+[build-system]
+# uv's own build backend; it expects the code in src/<package_name>/.
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
