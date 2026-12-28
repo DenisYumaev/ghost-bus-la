@@ -74,7 +74,15 @@ A window must end before 24:00 (API spec section 4.3), so with the half-open rul
 
 `serving.trip_stop_time` holds `departure_s` (GTFS seconds), not a UTC time. The detector reads the candidate rows for (version, trip, rider's stop), converts each with `ghostbus_core.service_date.to_utc` and the event's service date, and applies the day and window there, so the service-date rule has one implementation. In the sketch below, `departure_utc` stands for that converted value; the real insert takes it as a parameter.
 
-Sketch (the owner writes the real query; see learning spec):
+**As built (2026-12-28).** Three pieces:
+
+- `ghostbus_core.commute_match.match_departure`: the pure predicate (days, half-open window, earliest matching visit). In `ghostbus_core` because the detector and the API's reverse match must use the same one.
+- `ghostbus_detector.schedule.trip_in_schedule`: the trip in the version in force on its service date, from `serving.schedule_version` and `serving.trip`, or nothing (unmatched). A trip with no rows in `serving.trip_stop_time` for that version, a NULL direction, or an end before its start is unmatched too.
+- `ghostbus_detector.matching`: `match_event` reads the candidates (active commutes on the trip's line and direction, joined to the trip's passes of each commute's stop) and applies the predicate; `insert_alerts` writes the rows. The insert selects from `app.commute` (still there, still active) instead of inserting bare values, so a commute paused or deleted between the two statements gets no row instead of a foreign-key error that would fail the snapshot. The payload is passed in by the caller (the email render, a later PR).
+
+The sketch below is the idea in one statement; the real code splits it as above.
+
+Sketch:
 
 ```sql
 insert into app.alert_outbox
