@@ -57,7 +57,9 @@ If a snapshot fails to parse, or its schema fingerprint isn't approved, the dete
 
 ## 4. Matching events to commutes
 
-A commute matches an event when the canceled trip is scheduled to depart the commute's stop, on one of the commute's days, inside the commute's time window.
+A commute matches an event when the canceled trip is scheduled to depart the commute's stop, on one of the commute's days, inside the commute's time window. The window includes its start and excludes its end (`window_start <= departure < window_end`; owner, 2026-12-27): a trip at 08:00 belongs to an 08:00–09:00 commute, not to a 07:00–08:00 one.
+
+**Overlapping commutes** (07:00–08:00 and 07:30–08:30 at the same stop) each get their own outbox row; the duplicate is suppressed at claim time (section 5.3), so the rider gets one email per canceled trip.
 
 - Resolve the trip's departure time at the rider's stop from `serving.trip_stop_time` for the schedule version in force. Convert with the service-date rule (pipeline spec, section 5) to a UTC timestamp, then to local calendar date and time in `America/Los_Angeles`.
 - **A trip that serves the rider's stop twice** (loop routes: 986 trip-stop pairs in the Nov 15 schedule): the earliest visit that matches the commute's day and window is the one alerted, so `stop_departure_at` is deterministic. Still one alert per (commute, event): the `dedupe_key` has no stop sequence.
@@ -82,7 +84,8 @@ join serving.trip_stop_time st
 where c.active
   and c.line = :line and c.direction_id = :direction_id
   and (extract(isodow from st.departure_utc at time zone 'America/Los_Angeles')::int - 1) = any (c.days_of_week)
-  and (st.departure_utc at time zone 'America/Los_Angeles')::time between c.window_start and c.window_end
+  and (st.departure_utc at time zone 'America/Los_Angeles')::time >= c.window_start
+  and (st.departure_utc at time zone 'America/Los_Angeles')::time <  c.window_end
 on conflict (dedupe_key) do nothing;
 ```
 
@@ -122,6 +125,7 @@ A sweeper returns rows stuck in `sending` for more than 2 minutes to `failed`. T
 | `commute_inactive` | The commute was paused or deleted |
 | `withdrawn` | The event was withdrawn before sending |
 | `user_rate_limit` | More than 20 alerts to this user today (protects against a feed glitch) |
+| `duplicate` | The same rider already has a row for the same event and alert type that is `sent` or `sending`: two overlapping commutes matched one trip (owner, 2026-12-27). Needs a migration adding the reason to `alert_outbox_suppress_reason`, and a claim that serializes one rider's rows for one event (for example a transaction-scoped advisory lock on rider and event), so two workers can't each send one |
 
 Suppressed rows are kept. The share suppressed as `too_late` is a product metric: how often Metro's announcement arrives too late to act on.
 

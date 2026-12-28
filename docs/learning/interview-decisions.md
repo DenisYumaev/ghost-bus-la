@@ -568,6 +568,16 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **Alternative rejected:** one role for the detector and the worker, or reusing `api`. Separate roles make each service's rights readable in one grant list, and a bug in one can't do the other's job.
 - **Record:** `services/api/src/ghostbus_api/alembic/versions/0005_app_alerts.py`; `services/api/tests/test_app_alerts.py` (50 cases); API spec section 6; quiz 069.
 
+### 15au. Overlapping commutes: one email per rider per canceled trip; a window excludes its end (M3, owner, 2026-12-27)
+
+- **The problem:** a rider can save 07:00–08:00 and 07:30–08:30 at the same stop. A cancellation at 07:45 matches both, and `dedupe_key` is per commute, so two emails would go out. And with `between`, a trip at exactly 08:00 matched both 07:00–08:00 and 08:00–09:00.
+- **Decision:** keep one outbox row per (commute, event), as before, and suppress a row at claim time as `duplicate` when the same rider already has a row for the same event and alert type that is sent or being sent. A window is half-open: `window_start <= departure < window_end`.
+- **Why at claim time, not at matching:** if the first commute is paused or deleted before sending, the second one's row still goes out. Dropping the second row at matching would lose that alert. Keeping every matched row also keeps the invariant the tests check: every matched (commute, event) pair has exactly one row.
+- **Alternative rejected:** refuse an overlapping commute when it's saved. Simpler to explain, but it adds a refusal to the form for a case riders don't think of as an error ("my morning window and my late-morning window").
+- **Half-open, like most intervals in code:** windows that touch (07:00–08:00, 08:00–09:00) then never overlap, and each trip falls in exactly one of them.
+- **What it costs:** a migration adds `duplicate` to the allowed suppression reasons, and the worker must make two workers claiming one rider's rows for the same event at once still send one (alerts spec section 5.3). Both come with the worker PR.
+- **Record:** alerts spec sections 4 and 5.3; `docs/ideas.md`.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.
