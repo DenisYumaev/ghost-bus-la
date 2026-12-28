@@ -88,6 +88,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#90](https://github.com/DenisYumaev/ghost-bus-la/pull/90) | M3: migration 0005, events, outbox, detector role | [ ] [069](quizzes/069-event-and-outbox-tables.md) | [ ] | n/a | n/a |
 | [#91](https://github.com/DenisYumaev/ghost-bus-la/pull/91) | Ingest test: wait for the reconnect, not a fixed 3 s | [ ] [070](quizzes/070-flaky-timing-test.md) | [ ] | n/a | n/a |
 | [#92](https://github.com/DenisYumaev/ghost-bus-la/pull/92) | Advance notice re-measured at 41 service dates (ADR-033 decision 5) | [ ] [071](quizzes/071-advance-notice-rerun.md) | [ ] | n/a | n/a |
+| [#96](https://github.com/DenisYumaev/ghost-bus-la/pull/96) | M3: `serving.trip`, a canceled trip's line and times from the schedule | [ ] [073](quizzes/073-serving-trip.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
