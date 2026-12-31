@@ -22,7 +22,8 @@ def at(hours: int, minutes: int = 0) -> int:
 VERSIONS = [
     ("VA", "2026-11-01", "2026-12-12", True),
     ("VB", "2026-12-13", None, True),
-    ("VX", "2026-12-20", "2026-12-19", False),
+    # Real ones have an empty range; this one doesn't, so only ever_in_force excludes it.
+    ("VX", "2026-12-20", None, False),
 ]
 # (version, trip, line, direction, start_s, end_s)
 TRIPS = [
@@ -34,6 +35,14 @@ TRIPS = [
     ("VB", "one", "720", 0, at(8, 20), at(8, 20)),
     ("VB", "nostops", "720", 0, at(9, 0), at(9, 30)),  # in serving.trip only
     ("VX", "t720", "720", 0, at(5, 0), at(5, 20)),
+    # Faults dbt refuses, published anyway.
+    ("VB", "no-direction", "720", None, at(9, 0), at(9, 30)),
+    ("VB", "no-line", None, 0, at(9, 0), at(9, 30)),
+    ("VB", "no-start", "720", 0, None, at(9, 30)),
+    ("VB", "no-end", "720", 0, at(9, 0), None),
+    ("VB", "backwards", "720", 0, at(9, 30), at(9, 0)),
+    ("VB", "too-late", "720", 0, at(9, 0), at(48, 0)),
+    ("VB", "bad-stop", "720", 0, at(9, 0), at(9, 30)),
 ]
 # (version, trip, stop_sequence, stop, departure_s)
 STOP_TIMES = [
@@ -46,6 +55,9 @@ STOP_TIMES = [
     ("VB", "loop", 3, "L1", at(7, 30)),
     ("VB", "night", 1, "S1", at(25, 10)), ("VB", "night", 2, "S2", at(25, 30)),
     ("VB", "one", 1, "S1", at(8, 20)),
+    *[("VB", t, 1, "S1", at(9, 0)) for t in (
+        "no-direction", "no-line", "no-start", "no-end", "backwards", "too-late", "bad-stop")],
+    ("VB", "bad-stop", 2, "S2", None),
     ("VX", "t720", 1, "S1", at(5, 0)), ("VX", "t720", 2, "S2", at(5, 20)),
 ]  # fmt: skip
 

@@ -8,33 +8,44 @@ direction are optional, and a missing or wrong one would match no commute and ra
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Any
 
-from ghostbus_core.service_date import to_utc
-from sqlalchemy import Connection, text
+from ghostbus_core.service_date import MAX_GTFS_SECONDS, to_utc
+from sqlalchemy import Connection, Row, text
 
 from ghostbus_detector.events import ScheduledTimes
 
-# The version in force on the service date, as dim_schedule_version defines it (ranges of
-# versions ever in force don't overlap; dbt tests it), and the trip in that version.
-# The trip must also have stop times there: publish swaps serving.trip and
-# serving.trip_stop_time in separate transactions, so for a moment, or until the next publish
-# if one table failed, a trip can be in one and not the other. Matching it then would find no
-# commute and look like "nobody rides this trip".
+# The version is chosen first and the trip looked up in it alone: choosing after the trip filter
+# could answer from an older version that happens to have the trip. (Versions ever in force
+# don't overlap, a dbt test, so the ORDER BY only makes the choice total.)
+#
+# n_stops and n_bad_stops describe the trip's stop times in the same version. None at all is
+# possible for a moment, or until the next publish if one table failed: publish swaps
+# serving.trip and serving.trip_stop_time in separate transactions. Matching such a trip would
+# find no commute and look like "nobody rides this trip".
 TRIP = text(
     """
-    SELECT t.schedule_version, t.line, t.direction_id, t.start_s, t.end_s
-    FROM serving.schedule_version AS v
-    JOIN serving.trip AS t ON t.schedule_version = v.version_id
-    WHERE v.ever_in_force
-      AND v.valid_from <= :service_date
-      AND (v.valid_to IS NULL OR v.valid_to >= :service_date)
-      AND t.trip_id = :trip_id
-      AND EXISTS (
-          SELECT 1 FROM serving.trip_stop_time AS st
-          WHERE st.schedule_version = t.schedule_version AND st.trip_id = t.trip_id
-      )
-    ORDER BY v.valid_from DESC
-    LIMIT 1
+    WITH in_force AS (
+        SELECT version_id
+        FROM serving.schedule_version
+        WHERE ever_in_force
+          AND valid_from <= :service_date
+          AND (valid_to IS NULL OR valid_to >= :service_date)
+        ORDER BY valid_from DESC
+        LIMIT 1
+    )
+    SELECT t.schedule_version, t.line, t.direction_id, t.start_s, t.end_s,
+           s.n_stops, s.n_bad_stops
+    FROM in_force AS v
+    JOIN serving.trip AS t ON t.schedule_version = v.version_id AND t.trip_id = :trip_id
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS n_stops,
+               count(*) FILTER (
+                   WHERE (st.departure_s BETWEEN 0 AND :max_seconds) IS NOT TRUE
+               ) AS n_bad_stops
+        FROM serving.trip_stop_time AS st
+        WHERE st.schedule_version = t.schedule_version AND st.trip_id = t.trip_id
+    ) AS s
     """
 )
 
@@ -51,16 +62,32 @@ class ScheduledTrip:
     times: ScheduledTimes
 
 
+def _usable(row: Row[Any]) -> bool:
+    """Whether every value matching needs is there and in range. dbt refuses each of these
+    faults, but Postgres doesn't (serving columns are nullable), and one bad row must leave
+    its trip unmatched and counted, not fail the same snapshot every minute."""
+    return (
+        row.line is not None
+        and row.direction_id is not None
+        and row.start_s is not None
+        and row.end_s is not None
+        and 0 <= row.start_s <= row.end_s <= MAX_GTFS_SECONDS
+        and row.n_stops > 0
+        and row.n_bad_stops == 0
+    )
+
+
 def trip_in_schedule(con: Connection, service_date: date, trip_id: str) -> ScheduledTrip | None:
     """The trip in the schedule version in force on its service date, or None.
 
     None means unmatched: the caller records the event with no times, alerts nobody and
     counts it (`cancellation_events_unmatched`). It never guesses from another version.
     """
-    row = con.execute(TRIP, {"service_date": service_date, "trip_id": trip_id}).first()
-    if row is None or row.direction_id is None or row.end_s < row.start_s:
-        # dbt refuses a NULL direction and an end before the start; if one is published
-        # anyway, the trip is unmatched rather than a failed snapshot.
+    row = con.execute(
+        TRIP,
+        {"service_date": service_date, "trip_id": trip_id, "max_seconds": MAX_GTFS_SECONDS},
+    ).first()
+    if row is None or not _usable(row):
         return None
     start = to_utc(service_date, row.start_s)
     end = to_utc(service_date, row.end_s)

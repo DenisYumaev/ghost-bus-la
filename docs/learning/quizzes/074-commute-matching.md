@@ -43,7 +43,7 @@ Saturday. Matching compares the local calendar day and time at the rider's stop,
 
 </details>
 
-## 4. The insert is `INSERT ... SELECT ... FROM app.commute WHERE id = :commute_id AND active`, not `INSERT ... VALUES`. What does that buy?
+## 4. A rider deletes a commute while the detector is inserting its alert. `INSERT ... SELECT ... FROM app.commute` finds no row if the delete has committed. Why is a savepoint needed as well?
 
 **Your answer:**
 
@@ -52,7 +52,7 @@ Saturday. Matching compares the local calendar day and time at the rider's stop,
 <details>
 <summary>Model answer</summary>
 
-Between reading the candidates and inserting, a rider can pause or delete the commute (another transaction commits). With `VALUES`, a deleted commute raises a foreign-key error, which aborts the transaction, and the transaction holds the whole snapshot: every event and alert in it would be retried because of one click. Selecting from the commute writes no row when it is gone or paused. `ON CONFLICT (dedupe_key) DO NOTHING` then handles the other repeat, a replayed snapshot.
+If the delete hasn't committed when the insert starts, the select still sees the commute. The foreign-key check then waits for the deleting transaction, and fails when it commits. An error aborts the transaction, and that transaction holds the whole snapshot. The savepoint limits the rollback to the one insert: a foreign-key error on the commute or rider means "no row", and any other error still propagates.
 
 </details>
 

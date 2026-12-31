@@ -19,6 +19,12 @@ from datetime import date, datetime, time
 
 from ghostbus_core.service_date import AGENCY_TZ, to_utc
 
+# The Postgres advisory lock (class, key) that orders event writes against commute saves, so
+# neither side misses the other: the detector takes it exclusively before writing events, the
+# API shared before writing a commute (alerts spec section 4). Class 3 is the API's per-rider
+# lock (repos/commutes.py).
+MATCHING_LOCK = (4, 0)
+
 
 def match_departure(
     service_date: date,

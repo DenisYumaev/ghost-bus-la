@@ -77,8 +77,8 @@ A window must end before 24:00 (API spec section 4.3), so with the half-open rul
 **As built (2026-12-28).** Three pieces:
 
 - `ghostbus_core.commute_match.match_departure`: the pure predicate (days, half-open window, earliest matching visit). In `ghostbus_core` because the detector and the API's reverse match must use the same one.
-- `ghostbus_detector.schedule.trip_in_schedule`: the trip in the version in force on its service date, from `serving.schedule_version` and `serving.trip`, or nothing (unmatched). A trip with no rows in `serving.trip_stop_time` for that version, a NULL direction, or an end before its start is unmatched too.
-- `ghostbus_detector.matching`: `match_event` reads the candidates (active commutes on the trip's line and direction, joined to the trip's passes of each commute's stop) and applies the predicate; `insert_alerts` writes the rows. The insert selects from `app.commute` (still there, still active) instead of inserting bare values, so a commute paused or deleted between the two statements gets no row instead of a foreign-key error that would fail the snapshot. The payload is passed in by the caller (the email render, a later PR).
+- `ghostbus_detector.schedule.trip_in_schedule`: the trip in the version in force on its service date, from `serving.schedule_version` and `serving.trip`, or nothing (unmatched). A trip with no rows in `serving.trip_stop_time` for that version, or with any value matching can't use (a NULL line, direction or time, a time out of range, an end before its start), is unmatched too: dbt refuses each of these, but one that slipped through must not fail the same snapshot every minute.
+- `ghostbus_detector.matching`: `match_event` reads the candidates (active commutes on the trip's line and direction, joined to the trip's passes of each commute's stop) and applies the predicate; `insert_alerts` writes the rows. The insert selects from `app.commute` (still there, still active) instead of inserting bare values, so a commute already paused or deleted gets no row. A delete still in flight passes that check and then fails the foreign key when it commits; each insert runs in a savepoint, and that one error means "no row", so one rider's click can't undo the snapshot. The payload is passed in by the caller (the email render, a later PR).
 
 The sketch below is the idea in one statement; the real code splits it as above.
 
@@ -103,6 +103,11 @@ on conflict (dedupe_key) do nothing;
 ```
 
 **The reverse direction:** when a rider creates or edits a commute, match it against all open events in the same transaction, so a cancellation announced an hour ago still produces an alert.
+
+**The two directions take one lock.** Without it a pair can vanish: the detector writes an event and can't see a commute still being saved, the API can't see the event, both commit, and nothing matches them again. The lock is `ghostbus_core.commute_match.MATCHING_LOCK`, a transaction-scoped advisory lock.
+
+- The detector takes it exclusively before its first event write in a snapshot (`matching.hold_matching_lock`; built and tested, called by the per-snapshot transaction).
+- The API takes it shared when a commute is created, edited or re-activated, **before** it writes the commute (to be built with the reverse match). Taking it after could deadlock: an edit locks the commute's row, and the detector's insert waits for that row.
 
 ## 5. Delivery
 

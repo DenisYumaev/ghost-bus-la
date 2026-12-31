@@ -8,7 +8,7 @@ decided in Python by `ghostbus_core.commute_match`, so the service-date rule has
 implementation and the API's reverse match uses the same predicate.
 
 Nothing here opens or commits a transaction: the caller writes the event, these rows and the
-cursor in one (ADR-008 decision 1).
+cursor in one (ADR-008 decision 1), and calls `hold_matching_lock` before the first event.
 """
 
 import json
@@ -19,12 +19,16 @@ from datetime import datetime
 from itertools import groupby
 from typing import Any
 
-from ghostbus_core.commute_match import match_departure
+from ghostbus_core.commute_match import MATCHING_LOCK, match_departure
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import IntegrityError
 
 from ghostbus_detector.schedule import ScheduledTrip
 
 ALERT_TYPE = "announced_cancellation"
+FOREIGN_KEY_VIOLATION = "23503"
+# The outbox's foreign keys to the commute and to its rider (migration 0005).
+COMMUTE_GONE = frozenset({"alert_outbox_commute_owner", "alert_outbox_user_id_fkey"})
 
 # commute_match_idx (line, direction_id) WHERE active finds the commutes; the serving index on
 # (schedule_version, trip_id, stop_id) finds the trip's passes of each commute's stop.
@@ -46,10 +50,10 @@ CANDIDATES = text(
 )
 
 # The seven columns the detector may insert (migration 0005), so the row starts pending.
-# Selected from the commute rather than inserted as values: a commute paused or deleted since
-# the candidates were read gets no row instead of a foreign-key error that would fail the
-# snapshot. ON CONFLICT makes a replayed snapshot, and the API's reverse match of the same
-# pair, add nothing (the unique dedupe_key; ADR-008 decision 3).
+# Selected from the commute rather than inserted as values: a commute already paused or deleted
+# gets no row. A delete still in flight is handled in insert_alerts. ON CONFLICT makes a
+# replayed snapshot, and the API's reverse match of the same pair, add nothing (the unique
+# dedupe_key; ADR-008 decision 3).
 INSERT_ALERT = text(
     """
     INSERT INTO app.alert_outbox
@@ -73,6 +77,19 @@ class Match:
     commute_id: uuid.UUID
     user_id: uuid.UUID
     stop_departure_at: datetime
+
+
+def hold_matching_lock(con: Connection) -> None:
+    """Keep commute saves out until this transaction ends. Call it before writing any event.
+
+    Without it a pair can vanish: the detector writes an event and doesn't see a commute being
+    saved, the API saves the commute and doesn't see the event, both commit, and nothing
+    matches them again. The API's save takes the same lock shared, before it writes (alerts
+    spec section 4), so whichever runs second sees what the first committed.
+    """
+    con.execute(
+        text("SELECT pg_advisory_xact_lock(:c, :k)"), {"c": MATCHING_LOCK[0], "k": MATCHING_LOCK[1]}
+    )
 
 
 def match_event(con: Connection, trip: ScheduledTrip) -> list[Match]:
@@ -114,18 +131,36 @@ def insert_alerts(
     send attempt must carry the same bytes (alerts spec section 5.4), and the detector may
     not change a payload afterwards.
     """
-    inserted = 0
-    for match in matches:
-        result = con.execute(
-            INSERT_ALERT,
-            {
-                "event_id": event_id,
-                "alert_type": ALERT_TYPE,
-                "commute_id": match.commute_id,
-                "user_id": match.user_id,
-                "stop_departure_at": match.stop_departure_at,
-                "payload": json.dumps(payload_for(match), sort_keys=True),
-            },
-        )
-        inserted += len(result.all())
-    return inserted
+    return sum(_insert_alert(con, event_id, match, payload_for(match)) for match in matches)
+
+
+def _insert_alert(con: Connection, event_id: int, match: Match, payload: Mapping[str, Any]) -> int:
+    """1 if the row is new, 0 if it was there or its commute is gone.
+
+    The savepoint is for a delete in flight: the commute (or its rider) is still visible when
+    the statement starts, the foreign-key check waits for the deleting transaction, and fails
+    when that commits. That rider wants no alert, and the error must not undo the snapshot.
+    Any other error is a real fault and propagates.
+    """
+    try:
+        with con.begin_nested():
+            result = con.execute(
+                INSERT_ALERT,
+                {
+                    "event_id": event_id,
+                    "alert_type": ALERT_TYPE,
+                    "commute_id": match.commute_id,
+                    "user_id": match.user_id,
+                    "stop_departure_at": match.stop_departure_at,
+                    "payload": json.dumps(payload, sort_keys=True),
+                },
+            )
+            return len(result.all())
+    except IntegrityError as error:
+        if getattr(error.orig, "sqlstate", None) != FOREIGN_KEY_VIOLATION:
+            raise
+        # The event's own foreign key raises the same code; that one is the caller's bug.
+        diag = getattr(error.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) not in COMMUTE_GONE:
+            raise
+        return 0

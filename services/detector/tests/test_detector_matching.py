@@ -1,15 +1,27 @@
 """A canceled trip in the schedule, the commutes it affects, and their outbox rows (alerts spec
 section 4), against a real Postgres and as the detector's own role."""
 
+import time as clock
 import uuid
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
-from ghostbus_detector.matching import ALERT_TYPE, Match, insert_alerts, match_event
+from ghostbus_core.commute_match import MATCHING_LOCK
+from ghostbus_detector.matching import (
+    ALERT_TYPE,
+    Match,
+    hold_matching_lock,
+    insert_alerts,
+    match_event,
+)
 from ghostbus_detector.schedule import ScheduledTrip, trip_in_schedule
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import IntegrityError
 
 pytestmark = pytest.mark.integration
 
@@ -122,6 +134,13 @@ def test_the_version_follows_the_service_date_across_a_service_change(db: Db) ->
         (TUE, "late"),  # only in VA, which ended on Dec 12
         (date(2026, 10, 31), "t720"),  # before any version
         (TUE, "nostops"),  # in serving.trip, but its stop times weren't published
+        (TUE, "no-direction"),
+        (TUE, "no-line"),
+        (TUE, "no-start"),
+        (TUE, "no-end"),
+        (TUE, "backwards"),
+        (TUE, "too-late"),  # past the 48-hour ceiling to_utc accepts
+        (TUE, "bad-stop"),  # one stop has no departure time
     ],
 )
 def test_a_trip_the_schedule_in_force_cannot_place_is_unmatched(
@@ -280,3 +299,118 @@ def test_nothing_is_written_until_the_caller_commits(db: Db) -> None:
     assert outbox(db) == []
     with db.admin.connect() as con:
         assert con.execute(text("SELECT count(*) FROM app.cancellation_event")).scalar_one() == 0
+
+
+# --- two transactions at once ---
+
+
+@contextmanager
+def worker() -> Iterator[ThreadPoolExecutor]:
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        yield pool
+
+
+def wait_until_blocked(db: Db, future: "Future[Any]") -> None:
+    """Until the detector's session is waiting for a lock: the race is then really on."""
+    deadline = clock.monotonic() + 20
+    while clock.monotonic() < deadline:
+        assert not future.done(), "the detector should be waiting for the other transaction"
+        with db.admin.connect() as con:
+            waiting = con.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE usename = 'detector' AND wait_event_type = 'Lock'"
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        clock.sleep(0.02)
+    raise AssertionError("the detector never waited")
+
+
+@pytest.mark.parametrize("gone", ["app.commute", "app.users"])
+def test_a_delete_in_flight_costs_only_that_riders_row(db: Db, gone: str) -> None:
+    with db.admin.begin() as con:
+        leaving, staying = add_rider(con), add_rider(con, "staying@example.com")
+        commute = add_commute(con, leaving)
+        add_commute(con, staying)
+    trip = scheduled(db, TUE, "t720")
+
+    def snapshot() -> int:
+        with db.detector.begin() as con:
+            event_id = add_event(con, trip)
+            return insert_alerts(con, event_id, match_event(con, trip), payload)
+
+    with worker() as pool, db.admin.connect() as deleting:
+        target = commute if gone == "app.commute" else leaving
+        deleting.execute(text(f"DELETE FROM {gone} WHERE id = :id"), {"id": target})
+        result = pool.submit(snapshot)
+        try:
+            wait_until_blocked(db, result)
+        finally:
+            deleting.commit()
+        assert result.result(timeout=20) == 1
+    # The snapshot survived: its event and the other rider's alert are committed.
+    assert [r.user_id for r in outbox(db)] == [staying]
+
+
+def test_an_alert_for_an_event_that_does_not_exist_is_an_error(db: Db) -> None:
+    # The same SQLSTATE as a deleted commute, but a bug in the caller: never swallowed.
+    with db.admin.begin() as con:
+        add_commute(con, add_rider(con))
+    trip = scheduled(db, TUE, "t720")
+    with db.detector.connect() as con, pytest.raises(IntegrityError):
+        insert_alerts(con, 999_999, match_event(con, trip), payload)
+
+
+@pytest.mark.parametrize(("other_commits", "inserted"), [(True, 0), (False, 1)])
+def test_the_same_alert_written_by_another_transaction_is_written_once(
+    db: Db, other_commits: bool, inserted: int
+) -> None:
+    with db.admin.begin() as con:
+        add_commute(con, add_rider(con))
+    trip = scheduled(db, TUE, "t720")
+    with db.detector.begin() as con:
+        event_id = add_event(con, trip)
+        found = match_event(con, trip)
+
+    def ours() -> int:
+        with db.detector.begin() as con:
+            return insert_alerts(con, event_id, found, payload)
+
+    with worker() as pool, db.admin.connect() as other:
+        assert insert_alerts(other, event_id, found, payload) == 1
+        result = pool.submit(ours)
+        try:
+            wait_until_blocked(db, result)
+        finally:
+            other.commit() if other_commits else other.rollback()
+        assert result.result(timeout=20) == inserted
+    assert len(outbox(db)) == 1
+
+
+def test_a_commute_being_saved_when_the_event_arrives_is_matched(db: Db) -> None:
+    """The save holds the lock shared, as the API's reverse match will. The detector waits for
+    it, so its candidates include the commute instead of missing it for good."""
+    with db.admin.begin() as con:
+        rider = add_rider(con)
+    trip = scheduled(db, TUE, "t720")
+
+    def snapshot() -> int:
+        with db.detector.begin() as con:
+            hold_matching_lock(con)
+            event_id = add_event(con, trip)
+            return insert_alerts(con, event_id, match_event(con, trip), payload)
+
+    with worker() as pool, db.admin.connect() as saving:
+        saving.execute(
+            text("SELECT pg_advisory_xact_lock_shared(:c, :k)"),
+            {"c": MATCHING_LOCK[0], "k": MATCHING_LOCK[1]},
+        )
+        add_commute(saving, rider)
+        result = pool.submit(snapshot)
+        try:
+            wait_until_blocked(db, result)
+        finally:
+            saving.commit()
+        assert result.result(timeout=20) == 1
