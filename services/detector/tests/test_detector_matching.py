@@ -414,3 +414,24 @@ def test_a_commute_being_saved_when_the_event_arrives_is_matched(db: Db) -> None
         finally:
             saving.commit()
         assert result.result(timeout=20) == 1
+
+
+def test_a_save_waits_for_an_open_snapshot_and_no_longer(db: Db) -> None:
+    """The other order: the detector is first. A save can't take the lock until the snapshot
+    ends, and can as soon as it does, even though the connection goes back to the pool (a
+    session-level lock would stay held there and block every save)."""
+
+    def save_may_start() -> bool:
+        with db.admin.connect() as con:
+            free: bool = con.execute(
+                text("SELECT pg_try_advisory_xact_lock_shared(:c, :k)"),
+                {"c": MATCHING_LOCK[0], "k": MATCHING_LOCK[1]},
+            ).scalar_one()
+        return free
+
+    for end in ("commit", "rollback"):
+        with db.detector.connect() as con:
+            hold_matching_lock(con)
+            assert not save_may_start()
+            getattr(con, end)()
+        assert save_may_start()

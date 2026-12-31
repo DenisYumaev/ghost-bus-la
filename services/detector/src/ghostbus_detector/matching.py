@@ -9,6 +9,10 @@ implementation and the API's reverse match uses the same predicate.
 
 Nothing here opens or commits a transaction: the caller writes the event, these rows and the
 cursor in one (ADR-008 decision 1), and calls `hold_matching_lock` before the first event.
+
+The caller's order matters (alerts spec section 4): parse the snapshot before taking the lock,
+since commute saves wait while it is held; and insert every alert before returning any
+withdrawn one to pending, since the other order can deadlock with a commute being deleted.
 """
 
 import json
