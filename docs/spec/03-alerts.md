@@ -76,7 +76,15 @@ A window must end before 24:00 (API spec section 4.3), so with the half-open rul
 
 `serving.trip_stop_time` holds `departure_s` (GTFS seconds), not a UTC time. The detector reads the candidate rows for (version, trip, rider's stop), converts each with `ghostbus_core.service_date.to_utc` and the event's service date, and applies the day and window there, so the service-date rule has one implementation. In the sketch below, `departure_utc` stands for that converted value; the real insert takes it as a parameter.
 
-Sketch (the owner writes the real query; see learning spec):
+**As built (2026-12-28).** Three pieces:
+
+- `ghostbus_core.commute_match.match_departure`: the pure predicate (days, half-open window, earliest matching visit). In `ghostbus_core` because the detector and the API's reverse match must use the same one.
+- `ghostbus_detector.schedule.trip_in_schedule`: the trip in the version in force on its service date, from `serving.schedule_version` and `serving.trip`, or nothing (unmatched). A trip with no rows in `serving.trip_stop_time` for that version, or with any value matching can't use (a NULL line, direction or time, a time out of range, an end before its start), is unmatched too: dbt refuses each of these, but one that slipped through must not fail the same snapshot every minute.
+- `ghostbus_detector.matching`: `match_event` reads the candidates (active commutes on the trip's line and direction, joined to the trip's passes of each commute's stop) and applies the predicate; `insert_alerts` writes the rows. The insert selects from `app.commute` (still there, still active) instead of inserting bare values, so a commute already paused or deleted gets no row. A delete still in flight passes that check and then fails the foreign key when it commits; each insert runs in a savepoint, and that one error means "no row", so one rider's click can't undo the snapshot. The payload is passed in by the caller (the email render, a later PR).
+
+The sketch below is the idea in one statement; the real code splits it as above.
+
+Sketch:
 
 ```sql
 insert into app.alert_outbox
@@ -97,6 +105,18 @@ on conflict (dedupe_key) do nothing;
 ```
 
 **The reverse direction:** when a rider creates or edits a commute, match it against all open events in the same transaction, so a cancellation announced an hour ago still produces an alert.
+
+**The two directions take one lock.** Without it a pair can vanish: the detector writes an event and can't see a commute still being saved, the API can't see the event, both commit, and nothing matches them again. The lock is `ghostbus_core.commute_match.MATCHING_LOCK`, a transaction-scoped advisory lock.
+
+- The detector takes it exclusively before its first event write in a snapshot (`matching.hold_matching_lock`; built and tested, called by the per-snapshot transaction).
+- The API takes it shared when a commute is created, edited or re-activated, **before** it writes the commute (to be built with the reverse match). Taking it after could deadlock: an edit locks the commute's row, and the detector's insert waits for that row. The edit must also retry once on a deadlock (`once_more_on_deadlock`): its alert insert needs the rider's row, which an account deletion may hold while waiting for the commute.
+
+**Rules for the per-snapshot transaction** (SQL review, 2026-12-31):
+
+- Parse the snapshot, and do any other work that needs no database, before taking the lock. Commute saves wait while it is held, and give up after 5 seconds.
+- Insert all of the snapshot's alerts before returning any withdrawn alert to `pending` (section 3.3 step 2). In the other order, a rider deleting that commute can deadlock with the detector, and the snapshot is lost and redone.
+
+**Open, to fix before the detector deploys:** publish swaps `schedule_version`, `trip_stop_time` and `trip` one at a time. If a publish is the first to include a version already in force, then between the first swap and the last (minutes, or until the next publish if one fails) every trip looks unmatched. Events are matched only when created, so those riders would never be alerted. The three tables must swap in one transaction.
 
 ## 5. Delivery
 

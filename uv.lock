@@ -566,10 +566,16 @@ version = "0.1.0"
 source = { editable = "services/detector" }
 dependencies = [
     { name = "ghostbus-core" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "sqlalchemy" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ghostbus-core", editable = "packages/ghostbus_core" }]
+requires-dist = [
+    { name = "ghostbus-core", editable = "packages/ghostbus_core" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "sqlalchemy", specifier = ">=2.0" },
+]
 
 [[package]]
 name = "ghostbus-ingest"

@@ -7,7 +7,9 @@ requires-python = ">=3.12,<3.13"
 # detector keeps working when the batch pipeline is slow or broken. A read-only S3 client comes
 # with the catch-up-from-bronze PR (alerts spec section 3.1).
 dependencies = [
-    "ghostbus-core",  # service_date.to_utc: the one implementation of the service-date rule
+    "ghostbus-core",  # the service-date rule and the commute-matching predicate, one copy each
+    "psycopg[binary]>=3.2",  # PostgreSQL driver (stack: psycopg 3)
+    "sqlalchemy>=2.0",  # connection handling; repositories write plain SQL
 ]
 
 [tool.uv.sources]
