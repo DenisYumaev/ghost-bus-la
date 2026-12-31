@@ -601,6 +601,17 @@ The trade-offs in Ghost Bus LA you should be able to defend out loud. Each entry
 - **What it costs:** one more table to publish (tens of thousands of rows a version), and the detector depends on a publish having run since the newest schedule ZIP, which it already did for stop times.
 - **Record:** `pipeline/dbt/models/gold/dim_trip_schedule.sql`, `pipeline/dbt/models/intermediate/int_matching_versions.sql`, `pipeline/dbt/tests/trip_schedules_and_stop_times_hold_the_same_trips.sql`; alerts spec section 4; quiz 073.
 
+### 15ay. Reading the spool: one parser for both paths, and what makes a snapshot unreadable (M3; ADR-006)
+
+- **Decision:** the frame parser moves from `ghostbus_decode` to `ghostbus_core.frames`, and the detector reads spool files with it (`ghostbus_detector/spool.py`, `snapshot.py`). The cursor is the last committed file's name; a snapshot's clock is the cut time in its name.
+- **Why move the parser:** the detector must not depend on the batch package (DuckDB, dbt, boto3; ADR-006 decision 2), and copying the parser would give two readings of Metro's fields that could drift. The parser only needs the standard library and the service-date rule, which already live in core.
+- **Unreadable is about the file, not a frame:** a file that can't be read, isn't complete gzip, or doesn't match the hash in its name stops the detector on that file (fail closed). One bad frame is skipped and counted. The asymmetry is deliberate: failing the snapshot would stop all alerts for one malformed message. Skipping is not free: usually it only delays an alert (absence never withdraws, ADR-031), but when Metro sent the trip twice and the newer copy is the bad one, the stale copy becomes the state and can withdraw an event. The batch decode skips the same frame, so the site agrees; an alert on the quarantine count, owed before the deploy, is what makes it visible. The review caught my first, stronger claim ("can only delay").
+- **One line reader too:** the loop that turns snapshot lines into frames (split, unwrap, quarantine empty lines) is `ghostbus_core.frames.iter_frames`, used by decode and the detector, so even that step can't drift.
+- **The hash check:** the name carries the sha256 of the uncompressed lines (ADR-004), so the detector can prove it's reading what ingest wrote: a truncated or tampered file is caught before any of it is believed.
+- **Found on the way:** ingest's janitor deletes uploaded files after 48 hours without looking at the detector's cursor. Harmless until the detector runs; recorded in alerts spec section 3.1 as a must-fix before its deploy.
+- **Alternative rejected:** the detector reads decoded Parquet from the batch path. That would tie alert latency to the decode cadence (ADR-006).
+- **Record:** `packages/ghostbus_core/src/ghostbus_core/frames.py`; `services/detector/src/ghostbus_detector/spool.py`, `snapshot.py`; their tests (the snapshot tests use the real recorded frames); alerts spec sections 3.1 and 3.4; quiz 075.
+
 ### 16. Ingest every line; scope the headline numbers
 
 - **Decision:** archive all lines, and compute headline metrics on Metro-operated lines only.

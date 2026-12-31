@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from ghostbus_decode.frames import Quarantined, decode_trip_update, decode_vehicle, fingerprint
+from ghostbus_core.frames import Quarantined, decode_trip_update, decode_vehicle, fingerprint
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -237,7 +237,32 @@ def test_direction_must_be_zero_or_one(direction: int) -> None:
 
 
 def test_unwrap_passes_ordinary_lines_through() -> None:
-    from ghostbus_decode.frames import unwrap
+    from ghostbus_core.frames import unwrap
 
     assert unwrap(VEHICLE_NO_TRIP.encode()) == VEHICLE_NO_TRIP.encode()
     assert isinstance(unwrap(b'{"_unframed_b64": "x", "extra": 1}'), Quarantined)
+
+
+def test_iter_frames_reads_lines_as_frames() -> None:
+    # The shared line reader (batch decode and detector): wrapped frames unwrapped, an empty
+    # line and a broken wrapper quarantined, a final newline not read as an extra frame.
+    import base64
+
+    from ghostbus_core.frames import iter_frames
+
+    wrapped = json.dumps({"_unframed_b64": base64.b64encode(b"a\nb").decode()}).encode()
+    data = b"\n".join([b"x", wrapped, b"", b'{"_unframed_b64": "!!"}']) + b"\n"
+    got = list(iter_frames(data, lambda raw: raw.upper()))
+    assert [raw for raw, _ in got] == [b"x", b"a\nb", b"", b'{"_unframed_b64": "!!"}']
+    assert got[0][1] == b"X"
+    assert got[1][1] == b"A\nB"
+    assert isinstance(got[2][1], Quarantined)
+    assert got[2][1].reason == "empty"
+    assert isinstance(got[3][1], Quarantined)
+    assert got[3][1].reason == "bad:_unframed_b64"
+
+
+def test_iter_frames_of_nothing_is_nothing() -> None:
+    from ghostbus_core.frames import iter_frames
+
+    assert list(iter_frames(b"", lambda raw: raw)) == []
