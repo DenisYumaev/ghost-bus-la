@@ -1,7 +1,7 @@
 """Decode a compacted UTC day into typed tables (pipeline spec, section 3).
 
 Reads the day's compacted parts through their marker, gunzips one snapshot at a time, and
-decodes every frame with `ghostbus_decode.frames`. Per feed and day it writes, under
+decodes every frame with `ghostbus_core.frames`. Per feed and day it writes, under
 `derived/decoded/<table>/…/dt=<day>/run=<id>/part-<n>.parquet`:
 
 - `vehicle_position` (vehicle feed) or `trip_update` (trip feed), with the snapshot's
@@ -23,20 +23,21 @@ import json
 import shutil
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
 import duckdb
-
-from ghostbus_decode.compact import STREAM_FEEDS, compaction_marker
-from ghostbus_decode.frames import (
+from ghostbus_core.frames import (
     Quarantined,
     decode_trip_update,
     decode_vehicle,
     fingerprint,
-    unwrap,
+    iter_frames,
 )
+
+from ghostbus_decode.compact import STREAM_FEEDS, compaction_marker
 from ghostbus_decode.s3 import Bucket, ReadBucket
 
 DECODER_VERSION = 3
@@ -119,25 +120,14 @@ class _Stats:
 def _decode_snapshot(
     feed: str, fetched_at: str, sha: str, payload: bytes, out: dict[str, TextIO], stats: _Stats
 ) -> None:
-    lines = gzip.decompress(payload).split(b"\n")
-    if lines and lines[-1] == b"":
-        lines.pop()  # the snapshot ends with a newline; that's the only blank to skip
+    decoder: Callable[[bytes], Any] = (
+        decode_vehicle if feed == "vehicle_positions" else decode_trip_update
+    )
     frames: list[bytes] = []
     rows: list[dict[str, Any]] = []
     bad = 0
-    for line in lines:
-        unwrapped = unwrap(line)
-        raw = line if isinstance(unwrapped, Quarantined) else unwrapped
+    for raw, result in iter_frames(gzip.decompress(payload), decoder):
         frames.append(raw)
-        result: Any
-        if isinstance(unwrapped, Quarantined):
-            result = unwrapped
-        elif not raw.strip():
-            result = Quarantined("empty", raw)  # ingest stores an empty frame as its own line
-        elif feed == "vehicle_positions":
-            result = decode_vehicle(raw)
-        else:
-            result = decode_trip_update(raw)
         if isinstance(result, Quarantined):
             bad += 1
             stats.reasons[result.reason] += 1

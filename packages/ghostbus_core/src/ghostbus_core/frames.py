@@ -1,7 +1,9 @@
 """Decode one WebSocket frame into typed rows (pipeline spec, section 3).
 
 Metro's frames are GTFS-realtime entities as JSON, one per vehicle or trip. This is the one
-tested place where they're parsed and validated:
+tested place where they're parsed and validated. It lives in `ghostbus_core` because both the
+batch decode and the detector read frames, and they must read them the same way (ADR-006
+decision 3):
 
 - Types are strict: an integer must be a JSON integer (not `0.5`, not `true`), a coordinate
   a finite number in range, a timestamp an epoch-seconds integer or digit string, a start
@@ -20,7 +22,7 @@ import base64
 import hashlib
 import json
 import math
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -216,3 +218,26 @@ def unwrap(line: bytes) -> bytes | Quarantined:
     except (ValueError, TypeError):
         pass
     return Quarantined("bad:_unframed_b64", line)
+
+
+def iter_frames[T](
+    data: bytes, decode: Callable[[bytes], T | Quarantined]
+) -> Iterator[tuple[bytes, T | Quarantined]]:
+    """Each line of an uncompressed snapshot as (the frame's bytes, decoded or Quarantined).
+
+    The one place that turns snapshot lines into frames, for the batch decode and the detector
+    alike: split on newlines (every line ends in one, so only a final empty piece is dropped),
+    undo ingest's wrapper, and quarantine an empty frame rather than pass it to the decoder.
+    A broken wrapper yields the stored line itself as the frame's bytes.
+    """
+    lines = data.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    for line in lines:
+        unwrapped = unwrap(line)
+        if isinstance(unwrapped, Quarantined):
+            yield line, unwrapped
+        elif not unwrapped.strip():
+            yield unwrapped, Quarantined("empty", unwrapped)
+        else:
+            yield unwrapped, decode(unwrapped)
