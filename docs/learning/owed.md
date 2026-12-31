@@ -90,6 +90,7 @@ All quizzes are in `docs/learning/quizzes/` on `main`. Take them whenever you ha
 | [#92](https://github.com/DenisYumaev/ghost-bus-la/pull/92) | Advance notice re-measured at 41 service dates (ADR-033 decision 5) | [ ] [071](quizzes/071-advance-notice-rerun.md) | [ ] | n/a | n/a |
 | [#95](https://github.com/DenisYumaev/ghost-bus-la/pull/95) | M3 detector: one report per trip, the event state machine, ADR-006 and ADR-008 | [ ] [072](quizzes/072-detector-diff-logic.md) | [ ] | n/a | n/a |
 | [#96](https://github.com/DenisYumaev/ghost-bus-la/pull/96) | M3: `serving.trip`, a canceled trip's line and times from the schedule | [ ] [073](quizzes/073-serving-trip.md) | [ ] | n/a | n/a |
+| [#98](https://github.com/DenisYumaev/ghost-bus-la/pull/98) | M3 detector: read the spool; one frame parser and line reader for both paths | [ ] [075](quizzes/075-detector-spool.md) | [ ] | n/a | n/a |
 
 **Suggested order, if you take them:** 004, 005, and 006 first, because they describe what is live in AWS right now. Then 002, 001, and 003.
 
